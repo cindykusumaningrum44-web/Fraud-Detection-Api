@@ -17,125 +17,175 @@ it is a static artifact, retrained by hand.
 
 ## Training data
 
-Three public Kaggle datasets, combined:
+`data/fraudTrain.csv` only (`kartik2112/fraud-detection`). `data/fraudTest.csv`
+is the holdout and is **never** opened by training.
 
-- `bhadramohit/credit-card-fraud-detection` — `credit_card_fraud_dataset.csv`
-- `aryanrastogi7767/ecommerce-fraud-data` — `Customer_DF.csv`, `cust_transaction_details.csv`
-- `kartik2112/fraud-detection` — `fraudTrain.csv` (training) and `fraudTest.csv` (evaluation)
+The split is by **time**, not at random, because fraud behaviour moves with time:
+a random split lets the model learn from transactions that happen later.
 
-Loading, cleaning, address parsing and the class balancing all happen in
-`Fraud_Detection.ipynb` (98 cells). The classes were balanced with RUS + SMOTE,
-which is the reason the raw probabilities are not trustworthy on their own (see
-Calibration).
+| Window | Rows | Time | Fraud |
+|---|---|---|---|
+| train | 1,102,173 | 2019-01-01 00:00:18 .. 2020-04-03 17:53:52 | 0.578% |
+| validation | 194,502 | 2020-04-03 17:54:44 .. 2020-06-21 12:13:37 | 0.583% |
+| test (untouched) | 555,719 | 2020-06-21 12:14:25 .. 2020-12-31 23:59:34 | 0.386% |
 
-Evaluation split: `fraudTest.csv`, 555,719 transactions, **2,145 fraud (0.386%)**, not
-used for training. The metrics below come from a stratified 25,000 row sample of
-that split, weighted back to the real 0.386% prevalence.
+Validation is the newest 15% of `fraudTrain.csv`. It is what chooses the
+calibrator and the two thresholds. The test file only reports them.
+
+The classes are balanced with RUS + SMOTE, fitted on the training window only.
+
+## Features (18, all available at authorisation time)
+
+`location`, `amount`, `customer_lat`, `customer_long`, `merchant_lat`,
+`merchant_long`, `distance_customer_merchant` (derived), `customer_city_population`,
+`age` (from date of birth and transaction time), `customer_gender`, `customer_job`,
+`customer_place_name`, `customer_zip_code`, `merchant_name`,
+`transaction_category`, `hour_of_day`, `day_of_week`, `amount_per_city_pop`
+(derived).
+
+`features/feature_builder.py` is the only place that builds them, and
+`scripts/train.py` and the API call the same two functions there, so the training
+input and the serving input cannot drift apart. A test asserts a one-row build and
+a frame build agree.
+
+### What Tahap 1 removed, and why
+
+| Feature | Why it is gone |
+|---|---|
+| `fraud_rate_by_location` | it was `groupby(location)['is_fraud'].mean()` over the whole frame before the split — the label was in the input |
+| `customer_no_transactions`, `avg_amount_per_transaction` | per-card aggregates over the whole frame, so a test row contributed to its own feature |
+| `mean_amount_by_location` | mean over the whole frame, computed before the split |
+| `amount_deviation_from_location_mean` | derived from the two aggregates above |
+| `customer_no_orders`, `customer_no_payments`, `transaction_type`, `merchant_id` | never existed in the dataset; always NaN, always imputed |
+
+The old card reported AUC 0.9963 / PR-AUC 0.9753. Both came from the leaky
+feature set, and the PR-AUC was measured on a 25,000 row sample whose fraud rate
+was 8.58% (22× the real 0.386%).
 
 ## Files
 
 | File | Size | Role |
 |---|---|---|
-| `ensemble_model_enhanced.joblib` | 19 MB | the model, this is the one loaded |
-| `preprocessor_enhanced.joblib` | 49 KB | ColumnTransformer (imputer, scaler, one-hot) |
-| `calibrator.joblib` | 1.4 KB | isotonic regression on top of the raw score |
-| `metrics.json` | — | numbers below, produced by `scripts/eval_model.py` |
-| `ensemble_model.joblib`, `preprocessor.joblib` | 13 MB / 4 KB | older versions kept as fallback, not loaded |
+| `ensemble.joblib` | 32 MB | the model, this is the one loaded |
+| `preprocessor.joblib` | 73 KB | ColumnTransformer (imputer, scaler, one-hot with rare categories pooled) |
+| `calibrator.joblib` | 2 KB | isotonic regression fitted on the validation window |
+| `thresholds.json` | — | review / block threshold chosen on validation |
+| `metrics.json` | — | test numbers, produced by `scripts/eval_model.py` |
+| `legacy/` | — | the pre-Tahap-1 artifacts, kept only as a record, not loaded |
 
 Pinned versions matter: scikit-learn 1.6.1, numpy 2.2.6, scipy 1.15.3, joblib 1.5.3.
 A different scikit-learn raises `InconsistentVersionWarning` and can fail to
-unpickle. The files were committed in `c2e8f4b` (2026-12-18); the training date of
-the model itself is not recorded anywhere, that is a gap.
+unpickle.
 
 ## Metrics
 
-From `models/metrics.json` (generated 2026-12-26):
+Test file, all 555,719 rows, real prevalence 0.386%, no reweighting
+(`models/metrics.json`):
 
-| Metric | Value | Note |
+| Metric | Validation (picks thresholds) | Test (reports only) |
 |---|---|---|
-| AUC-ROC | 0.9963 | ranking ability |
-| PR-AUC | 0.9753 | random baseline 0.0858 |
-| Brier score, raw | 0.214053 | |
-| Brier score, calibrated | 0.009947 | 21× better |
+| AUC-ROC | 0.9826 | 0.9770 |
+| PR-AUC | 0.5021 | 0.4134 |
+| PR-AUC baseline (fraud rate) | 0.0058 | 0.0039 |
+| Brier, raw | 0.036322 | 0.036276 |
+| Brier, calibrated | 0.003761 | 0.002869 |
+
+PR-AUC is the honest number to watch here: with 0.386% positives, a random
+ranking scores 0.0039. The test PR-AUC is lower than validation because the test
+window is 6 months further into the future.
 
 ### Calibration
 
-Why it was needed: with the classes balanced 50/50 during training, a raw score of
-0.47 was returned for 13,073 transactions of which 0.1% were fraud. The isotonic
-calibrator maps the raw score onto something that can be read as a probability.
+Why it is needed: with classes balanced 50/50 during training the raw score reads
+far too high. The isotonic calibrator is fitted on the validation window.
 
-| Raw score | Rows | Raw prediction | Calibrated | Actual |
-|---|---|---|---|---|
-| 0.0–0.2 | 29 | 0.180 | 0.000 | 0.000 |
-| 0.2–0.4 | 6,642 | 0.360 | 0.000 | 0.000 |
-| 0.4–0.6 | 13,073 | 0.472 | 0.001 | 0.001 |
-| 0.6–0.8 | 2,745 | 0.666 | 0.029 | 0.028 |
-| 0.8–1.0 | 2,511 | 0.949 | 0.823 | 0.820 |
+| Calibrated bucket | Rows | Predicted mean | Actual (test) |
+|---|---|---|---|
+| 0.00–0.05 | 543,122 | 0.0007 | 0.0006 |
+| 0.05–0.20 | 8,863 | 0.0843 | 0.0582 |
+| 0.20–0.40 | 1,980 | 0.3514 | 0.2495 |
+| 0.40–0.60 | 1,196 | 0.4373 | 0.3579 |
+| 0.60–0.80 | 374 | 0.6980 | 0.6123 |
+| 0.80–1.01 | 184 | 0.8765 | 0.8207 |
 
-Caveat: the calibrator was fitted on one half of the test split. This table is
-measured on the whole sample, so it overlaps the fitting half and the numbers are
-slightly optimistic. The report notes the held-out half gave 0.404 against 0.412.
+The test file is out of time for the calibrator too, which is why the middle
+buckets read a little high: drift, not a fitting bug.
 
 ## Thresholds and business cost
 
-Cost assumptions: a manual review costs USD 1.56, the amount field in the data is
-already USD. Figures below are per 555,719 transactions, weighted to the real
-0.386% prevalence.
+Cost assumptions: a manual review costs USD 1.56, the amount field is already
+USD, average fraud amount USD 528.36 (test file). No model at all: all 2,145
+frauds pass, about **$1.13 M**.
+
+Thresholds chosen on the validation window:
+
+- **review = 0.40**: the cost minimum on validation.
+- **block = 0.95**: the lowest threshold whose precision reaches 90% (auto-block
+  without a human, so it has to be right).
+
+On the test file:
 
 | Threshold | Reviews | Precision | Recall | Fraud missed | Total cost |
 |---|---|---|---|---|---|
-| 0.60 | 77,682 | 2.8% | 99.6% | 8 | $122,077 |
-| 0.70 | 27,618 | 7.7% | 98.6% | 31 | $56,166 |
-| **0.75** | 19,729 | 10.6% | 97.8% | 48 | **$52,868** |
-| 0.85 (current) | 7,464 | 27.0% | 93.9% | 130 | $77,187 |
-| 0.90 | 4,409 | 43.4% | 89.3% | 230 | $125,412 |
+| 0.35 | 36,417 | 5.6% | 94.7% | 114 | $113,875 |
+| **0.40 (review)** | 25,665 | 7.8% | 93.6% | 138 | **$109,820** |
+| 0.60 | 8,454 | 19.4% | 76.5% | 505 | $277,450 |
+| 0.75 | 3,928 | 34.0% | 62.2% | 811 | $432,544 |
+| 0.95 (block) | 539 | 69.0% | 17.3% | 1,773 | $937,037 |
 
-With no model at all, every fraud passes: about $1.13 M on the same population.
+Decision split at the chosen thresholds on the test file:
 
-0.75 is the cheapest point but it triples the analyst workload (19,729 reviews
-against 7,464) and drops precision to roughly 1 in 9. 0.85 is the current default
-because a review costs staff time as well as money. The crossover is at a review
-cost of about **$3.56**: above that 0.85 wins, below it 0.75 does.
+| Decision | Transactions | Fraud inside | Fraud rate in group |
+|---|---|---|---|
+| BLOCK | 539 | 372 | 69.0% |
+| REVIEW | 25,126 | 1,635 | 6.5% |
+| ALLOW | 530,054 | 138 | 0.03% |
+
+The review queue is 25,126 transactions (4.5% of all volume) for 6.5% precision —
+that is what a cost minimum looks like when a review is cheap and fraud is
+expensive. Raise `FRAUD_REVIEW_THRESHOLD` if the analyst queue is the binding
+constraint; the table above is the trade.
 
 Both thresholds are env vars, `FRAUD_REVIEW_THRESHOLD` and `FRAUD_BLOCK_THRESHOLD`,
-so this can be tuned without touching the code.
+defaulting to `models/thresholds.json`.
 
 ## How the decision is made
 
 ```
-fraud_probability >= 0.85  -> BLOCK
-fraud_probability >= 0.60  -> REVIEW
+fraud_probability >= 0.95  -> BLOCK
+fraud_probability >= 0.40  -> REVIEW
 otherwise                  -> ALLOW
 ```
 
 The thresholds are applied to the **raw** score, not the calibrated one. The
 calibrated number is returned in the response as `calibrated_probability` and shown
-in the UI, but it does not influence the decision. That is a deliberate choice
-matching the cost table above; if the thresholds are ever re-picked on calibrated
-probabilities, the numbers must be recalculated first.
+in the UI, but it does not influence the decision.
 
 ## Limitations
 
+- **No behavioural history.** Everything about "how this card usually behaves"
+  (velocity, previous amount, time since last transaction) is gone with the leak.
+  Serving those needs a feature store built from past transactions only; until
+  then the model only sees the transaction itself. That caps PR-AUC around 0.4.
+- **Sample size after balancing.** RUS + SMOTE leaves 12,746 training rows out of
+  1.1 M. Tahap 2 compares this against no resampling and against class weights.
 - Static artifact. Drift since the training data was collected is not measured.
-- Evaluation is on a 25,000 row sample, weighted back to real prevalence, not on
-  the full 555,719 rows.
-- Calibrated probabilities are partly in-sample (see above).
+- Test is one fixed future window (2020-06 .. 2020-12). It says nothing about
+  2021 or later.
 - Explanations (`top_factors`) are a first order approximation, importance times
   deviation; they are not SHAP and not causal.
-- `fraud_rate_by_location` and `mean_amount_by_location` are assumed features. If
-  the caller sends 0, derived features such as `amount_deviation_from_location_mean`
-  are computed from 0 and the score is not meaningful.
 - No fairness analysis by gender, age or location has been done.
-- The model was trained on public datasets, not on real transaction data from a
-  business. It is a portfolio artifact, not something to put in front of real
-  customers without retraining.
+- The model was trained on public data, not on real transactions from a business.
+  It is a portfolio artifact, not something to put in front of real customers
+  without retraining on their own data.
 
 ## Reproduce the numbers
 
 ```bash
-python scripts/eval_model.py     # writes models/metrics.json and prints the tables
+python scripts/train.py --out models/candidate     # time split, writes calibrator + thresholds
+python scripts/eval_model.py --model-dir models    # scores the whole fraudTest.csv, writes metrics.json
+python scripts/make_report.py                      # rewrites artifacts/reports/model-evaluation.html
 ```
 
-Requires `data/fraudTest.csv` (not in the repo, 150 MB, from the Kaggle dataset
-`kartik2112/fraud-detection`). The HTML version of this evaluation lives in
-`artifacts/reports/model-evaluation.html`.
+Requires `data/fraudTrain.csv` and `data/fraudTest.csv` (not in the repo, from the
+Kaggle dataset `kartik2112/fraud-detection`).

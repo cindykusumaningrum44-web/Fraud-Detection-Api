@@ -7,6 +7,7 @@ Both call it so the thresholds and the response shape can never drift apart:
     FraudPredictor.from_default_paths().predict({"location": ..., "amount": ...})
 """
 
+import json
 import os
 import time
 from typing import Any, Dict, Optional
@@ -18,8 +19,18 @@ from features.feature_builder import build_features
 
 BASE_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
-DEFAULT_MODEL_PATH = os.path.join(BASE_DIR, "models", "ensemble_model_enhanced.joblib")
-DEFAULT_PREPROCESSOR_PATH = os.path.join(BASE_DIR, "models", "preprocessor_enhanced.joblib")
+DEFAULT_MODEL_PATH = os.path.join(BASE_DIR, "models", "ensemble.joblib")
+DEFAULT_PREPROCESSOR_PATH = os.path.join(BASE_DIR, "models", "preprocessor.joblib")
+THRESHOLDS_PATH = os.path.join(BASE_DIR, "models", "thresholds.json")
+
+
+def _file_threshold(key: str, default: float) -> float:
+    """Threshold written by scripts/train.py from the validation window."""
+    try:
+        with open(THRESHOLDS_PATH, encoding="utf-8") as f:
+            return float(json.load(f)[key])
+    except Exception:
+        return default
 
 def _env_float(name: str, default: float) -> float:
     try:
@@ -28,11 +39,11 @@ def _env_float(name: str, default: float) -> float:
         return default
 
 
-# Thresholds come from env vars so tuning them does not need a code change,
-# e.g. FRAUD_BLOCK_THRESHOLD=0.75. The cost curve behind these defaults is in
-# artifacts/reports/model-evaluation.html.
-THRESHOLD = _env_float("FRAUD_REVIEW_THRESHOLD", 0.6)   # at or above -> REVIEW
-HIGH_RISK = _env_float("FRAUD_BLOCK_THRESHOLD", 0.85)   # at or above -> BLOCK
+# Thresholds are picked on the validation window (models/thresholds.json, written
+# by scripts/train.py) and can still be overridden from the env, e.g.
+# FRAUD_BLOCK_THRESHOLD=0.75. The cost curve behind them is in models/metrics.json.
+THRESHOLD = _env_float("FRAUD_REVIEW_THRESHOLD", _file_threshold("review", 0.40))
+HIGH_RISK = _env_float("FRAUD_BLOCK_THRESHOLD", _file_threshold("block", 0.95))
 
 
 def decide(fraud_prob: float) -> str:
@@ -56,9 +67,10 @@ class FraudPredictor:
         self.model = joblib.load(model_path)
         self.preprocessor = joblib.load(preprocessor_path)
 
-        # Optional isotonic calibrator, fitted on the test split. Without it the
-        # probabilities read far too high: training used RUS+SMOTE to balance
-        # the classes 50/50 while the real fraud rate is 0.39%.
+        # Optional isotonic calibrator, fitted on the validation window (newer than
+        # train, never the test file). Without it the probabilities read far too
+        # high: training used RUS+SMOTE to balance the classes 50/50 while the real
+        # fraud rate is 0.39%.
         self.calibrator = None
         calib_path = os.path.join(
             os.path.dirname(model_path), "calibrator.joblib"

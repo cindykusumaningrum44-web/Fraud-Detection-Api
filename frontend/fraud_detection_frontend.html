@@ -1024,41 +1024,6 @@
                         </div>
                     </div>
                     
-                    <div class="form-row">
-                        <div class="form-group">
-                            <label for="customerEmail">Customer Email Domain</label>
-                            <select id="customerEmail" class="form-control">
-                                <option value="gmail.com">gmail.com</option>
-                                <option value="yahoo.com">yahoo.com</option>
-                                <option value="outlook.com">outlook.com</option>
-                                <option value="company.com">company.com</option>
-                                <option value="other">Other Domain</option>
-                            </select>
-                            <div class="form-note">From dataset: customerEmail is an important feature</div>
-                        </div>
-                        
-                        <div class="form-group">
-                            <label for="customerDevice">Customer Device</label>
-                            <select id="customerDevice" class="form-control">
-                                <option value="mobile">Mobile</option>
-                                <option value="desktop">Desktop</option>
-                                <option value="tablet">Tablet</option>
-                                <option value="unknown">Unknown</option>
-                            </select>
-                            <div class="form-note">From dataset: customerDevice is used for fraud detection</div>
-                        </div>
-                    </div>
-                    
-                    <div class="form-group">
-                        <label for="transactionType">Transaction Type</label>
-                        <select id="transactionType" class="form-control">
-                            <option value="online">Online Purchase</option>
-                            <option value="pos">Point of Sale</option>
-                            <option value="atm">ATM Withdrawal</option>
-                            <option value="transfer">Bank Transfer</option>
-                        </select>
-                    </div>
-                    
                     <button type="submit" class="btn btn-primary btn-block" id="predictButton">
                         <i class="fas fa-brain"></i> Analyze Transaction for Fraud
                     </button>
@@ -1824,9 +1789,6 @@
             const location = document.getElementById('transactionLocation').value;
             const merchant = document.getElementById('merchantName').value || 'Unknown Merchant';
             const category = document.getElementById('transactionCategory').value;
-            const email = document.getElementById('customerEmail').value;
-            const device = document.getElementById('customerDevice').value;
-            const type = document.getElementById('transactionType').value;
             
             // Show loading state
             predictButton.innerHTML = '<i class="fas fa-spinner fa-spin"></i> Analyzing...';
@@ -1835,37 +1797,17 @@
             // Build a payload that matches the preprocessor expected feature names.
             // The preprocessor expects a fixed set of features (see preprocessor.feature_names_in_).
             // We'll provide best-effort mappings from the form and sensible defaults for missing values.
+            // Only fields that exist when the transaction happens. The model has
+            // 18 features (see features/feature_builder.py); distance and the
+            // per-capita amount are derived server side from what is sent here.
             const now = new Date();
             const payload = {
                 merchant_name: merchant || '',
-                avg_amount_per_transaction: amount || 0,
-                day_of_week: now.getDay(),
-                amount_deviation_from_location_mean: 0,
+                day_of_week: (now.getDay() + 6) % 7,  // JS: 0 = Sunday, model: 0 = Monday
                 transaction_category: category || '',
-                customer_no_transactions: 0,
-                customer_lat: null,
-                transaction_type: type || '',
-                customer_place_name: null,
-                merchant_id: null,
                 location: location || '',
-                customer_job: null,
-                age: null,
-                merchant_long: null,
-                amount_per_city_pop: 0,
-                customer_long: null,
-                distance_customer_merchant: 0,
-                transactions_per_customer_ratio: 0,
-                customer_city_population: 0,
-                merchant_lat: null,
-                customer_no_payments: 0,
-                customer_no_orders: 0,
-                payments_per_order_ratio: 0,
                 hour_of_day: now.getHours(),
-                amount: amount || 0,
-                customer_zip_code: null,
-                mean_amount_by_location: 0,
-                fraud_rate_by_location: 0,
-                customer_gender: null
+                amount: amount || 0
             };
 
             // Real network call to backend

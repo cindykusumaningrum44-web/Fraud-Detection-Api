@@ -1,128 +1,257 @@
 {
-  "generated_at": "2026-12-26T00:15:35Z",
+  "generated_at": "2026-12-27T09:10:10Z",
   "script": "scripts/eval_model.py",
-  "model": "models/ensemble_model_enhanced.joblib",
-  "sample_rows": 25000,
-  "sample_fraud_rows": 2145,
-  "seed": 42,
-  "auc_roc": 0.9963,
-  "pr_auc": 0.9753,
-  "pr_auc_baseline": 0.0858,
-  "brier_raw": 0.214053,
-  "brier_calibrated": 0.009947,
+  "model_dir": "models",
+  "test_file": "data/fraudTest.csv",
+  "test_rows": 555719,
+  "test_from": "2020-06-21 12:14:25",
+  "test_to": "2020-12-31 23:59:34",
+  "test_fraud_rows": 2145,
+  "test_fraud_rate": 0.00386,
+  "features": [
+    "location",
+    "amount",
+    "customer_lat",
+    "customer_long",
+    "merchant_lat",
+    "merchant_long",
+    "distance_customer_merchant",
+    "customer_city_population",
+    "age",
+    "customer_gender",
+    "customer_job",
+    "customer_place_name",
+    "customer_zip_code",
+    "merchant_name",
+    "transaction_category",
+    "hour_of_day",
+    "day_of_week",
+    "amount_per_city_pop"
+  ],
+  "auc_roc": 0.977,
+  "pr_auc": 0.4134,
+  "pr_auc_baseline": 0.0039,
+  "brier_raw": 0.036276,
+  "brier_calibrated": 0.002869,
+  "thresholds": {
+    "review": 0.4,
+    "block": 0.95,
+    "chosen_on": "validation (newest 15% of fraudTrain)",
+    "basis": "review = cost minimum; block = lowest threshold with precision >= 90%",
+    "review_cost_usd": 1.56,
+    "mean_fraud_amount_usd": 533.19
+  },
   "assumptions": {
     "currency": "USD",
-    "review_cost_usd": 1.56
+    "review_cost_usd": 1.56,
+    "mean_fraud_amount_usd": 528.36
   },
-  "thresholds": [
+  "candidate_thresholds": [
+    {
+      "threshold": 0.05,
+      "reviews": 421652,
+      "precision": 0.0051,
+      "recall": 0.9972,
+      "missed_fraud": 6,
+      "cost_usd": 657610.42
+    },
+    {
+      "threshold": 0.1,
+      "reviews": 281601,
+      "precision": 0.0076,
+      "recall": 0.9925,
+      "missed_fraud": 16,
+      "cost_usd": 444430.02
+    },
+    {
+      "threshold": 0.15,
+      "reviews": 193410,
+      "precision": 0.0108,
+      "recall": 0.9776,
+      "missed_fraud": 48,
+      "cost_usd": 323809.39
+    },
+    {
+      "threshold": 0.2,
+      "reviews": 132581,
+      "precision": 0.0156,
+      "recall": 0.9669,
+      "missed_fraud": 71,
+      "cost_usd": 241104.23
+    },
+    {
+      "threshold": 0.25,
+      "reviews": 87409,
+      "precision": 0.0236,
+      "recall": 0.9636,
+      "missed_fraud": 78,
+      "cost_usd": 174345.33
+    },
     {
       "threshold": 0.3,
-      "reviews": 542300,
-      "precision": 0.004,
-      "recall": 1.0,
-      "missed_fraud": 0,
-      "cost_usd": 842642
+      "reviews": 55528,
+      "precision": 0.0369,
+      "recall": 0.9552,
+      "missed_fraud": 96,
+      "cost_usd": 134149.46
+    },
+    {
+      "threshold": 0.35,
+      "reviews": 36417,
+      "precision": 0.0558,
+      "recall": 0.9469,
+      "missed_fraud": 114,
+      "cost_usd": 113874.8
+    },
+    {
+      "threshold": 0.4,
+      "reviews": 25665,
+      "precision": 0.0782,
+      "recall": 0.9357,
+      "missed_fraud": 138,
+      "cost_usd": 109819.68
+    },
+    {
+      "threshold": 0.45,
+      "reviews": 18814,
+      "precision": 0.1044,
+      "recall": 0.9156,
+      "missed_fraud": 181,
+      "cost_usd": 121918.53
     },
     {
       "threshold": 0.5,
-      "reviews": 170889,
-      "precision": 0.013,
-      "recall": 0.998,
-      "missed_fraud": 4,
-      "cost_usd": 265360
+      "reviews": 14296,
+      "precision": 0.1307,
+      "recall": 0.8709,
+      "missed_fraud": 277,
+      "cost_usd": 165742.43
+    },
+    {
+      "threshold": 0.55,
+      "reviews": 11079,
+      "precision": 0.1595,
+      "recall": 0.8238,
+      "missed_fraud": 378,
+      "cost_usd": 214245.47
     },
     {
       "threshold": 0.6,
-      "reviews": 77682,
-      "precision": 0.028,
-      "recall": 0.996,
-      "missed_fraud": 8,
-      "cost_usd": 122077
+      "reviews": 8454,
+      "precision": 0.194,
+      "recall": 0.7646,
+      "missed_fraud": 505,
+      "cost_usd": 277449.87
     },
     {
       "threshold": 0.65,
-      "reviews": 44223,
-      "precision": 0.048,
-      "recall": 0.992,
-      "missed_fraud": 18,
-      "cost_usd": 75180
+      "reviews": 6365,
+      "precision": 0.2438,
+      "recall": 0.7235,
+      "missed_fraud": 593,
+      "cost_usd": 320823.68
     },
     {
       "threshold": 0.7,
-      "reviews": 27618,
-      "precision": 0.077,
-      "recall": 0.986,
-      "missed_fraud": 31,
-      "cost_usd": 56166
+      "reviews": 4983,
+      "precision": 0.2934,
+      "recall": 0.6816,
+      "missed_fraud": 683,
+      "cost_usd": 366360.25
     },
     {
       "threshold": 0.75,
-      "reviews": 19729,
-      "precision": 0.106,
-      "recall": 0.978,
-      "missed_fraud": 48,
-      "cost_usd": 52868
+      "reviews": 3928,
+      "precision": 0.3396,
+      "recall": 0.6219,
+      "missed_fraud": 811,
+      "cost_usd": 432543.76
     },
     {
       "threshold": 0.8,
-      "reviews": 12983,
-      "precision": 0.159,
-      "recall": 0.96,
-      "missed_fraud": 85,
-      "cost_usd": 61951
+      "reviews": 3127,
+      "precision": 0.371,
+      "recall": 0.5408,
+      "missed_fraud": 985,
+      "cost_usd": 523499.67
     },
     {
       "threshold": 0.85,
-      "reviews": 7464,
-      "precision": 0.27,
-      "recall": 0.939,
-      "missed_fraud": 130,
-      "cost_usd": 77187
+      "reviews": 2389,
+      "precision": 0.4035,
+      "recall": 0.4494,
+      "missed_fraud": 1181,
+      "cost_usd": 626212.02
     },
     {
       "threshold": 0.9,
-      "reviews": 4409,
-      "precision": 0.434,
-      "recall": 0.893,
-      "missed_fraud": 230,
-      "cost_usd": 125412
+      "reviews": 1630,
+      "precision": 0.4687,
+      "recall": 0.3562,
+      "missed_fraud": 1381,
+      "cost_usd": 731011.28
+    },
+    {
+      "threshold": 0.95,
+      "reviews": 539,
+      "precision": 0.6902,
+      "recall": 0.1734,
+      "missed_fraud": 1773,
+      "cost_usd": 937036.58
     }
   ],
   "calibration": [
     {
-      "bucket": "0.0-0.2",
-      "rows": 29,
-      "predicted_mean": 0.18,
-      "calibrated_mean": 0.0,
-      "actual": 0.0
+      "bucket": "0.00-0.05",
+      "rows": 543122,
+      "predicted_mean": 0.0007,
+      "actual": 0.0006
     },
     {
-      "bucket": "0.2-0.4",
-      "rows": 6642,
-      "predicted_mean": 0.36,
-      "calibrated_mean": 0.0,
-      "actual": 0.0
+      "bucket": "0.05-0.20",
+      "rows": 8863,
+      "predicted_mean": 0.0843,
+      "actual": 0.0582
     },
     {
-      "bucket": "0.4-0.6",
-      "rows": 13073,
-      "predicted_mean": 0.472,
-      "calibrated_mean": 0.001,
-      "actual": 0.001
+      "bucket": "0.20-0.40",
+      "rows": 1980,
+      "predicted_mean": 0.3514,
+      "actual": 0.2495
     },
     {
-      "bucket": "0.6-0.8",
-      "rows": 2745,
-      "predicted_mean": 0.666,
-      "calibrated_mean": 0.029,
-      "actual": 0.028
+      "bucket": "0.40-0.60",
+      "rows": 1196,
+      "predicted_mean": 0.4373,
+      "actual": 0.3579
     },
     {
-      "bucket": "0.8-1.0",
-      "rows": 2511,
-      "predicted_mean": 0.949,
-      "calibrated_mean": 0.823,
-      "actual": 0.82
+      "bucket": "0.60-0.80",
+      "rows": 374,
+      "predicted_mean": 0.698,
+      "actual": 0.6123
+    },
+    {
+      "bucket": "0.80-1.01",
+      "rows": 184,
+      "predicted_mean": 0.8765,
+      "actual": 0.8207
     }
-  ]
+  ],
+  "decisions": {
+    "review_threshold": 0.4,
+    "block_threshold": 0.95,
+    "block": {
+      "rows": 539,
+      "fraud": 372
+    },
+    "review": {
+      "rows": 25126,
+      "fraud": 1635
+    },
+    "allow": {
+      "rows": 530054,
+      "fraud": 138
+    }
+  }
 }

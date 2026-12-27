@@ -1,5 +1,21 @@
-"""Evaluate the model on fraudTest.csv, the split that was not used for training."""
+"""Score the model on fraudTest.csv - the whole file, once, at the very end.
 
+fraudTest.csv is the future: 2020-06-21 .. 2020-12-31, never opened by
+scripts/train.py. Here it is only *scored*: no threshold, no calibrator and no
+model choice is derived from this file. Everything that is a decision was
+already fixed on the validation window (see models/thresholds.json, written by
+scripts/train.py).
+
+Reported as-is on real prevalence: 0.386% fraud in 555,719 rows. No reweighting
+and no sampling, so the PR-AUC can be compared with the baseline (which is the
+fraud rate itself).
+
+Usage:
+    python scripts/eval_model.py                        # models/ -> models/metrics.json
+    python scripts/eval_model.py --model-dir models/candidate
+"""
+
+import argparse
 import json
 import os
 import sys
@@ -8,136 +24,153 @@ from datetime import datetime, timezone
 import joblib
 import numpy as np
 import pandas as pd
-
-# The repo root has to be importable when this runs as `python scripts/eval_model.py`,
-# because Python would otherwise only put scripts/ on sys.path.
-sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-
-from features.feature_builder import build_features
-from features.inference import DEFAULT_PREPROCESSOR_PATH
-
-N_SAMPLE = 25000
-SEED = 42
-
-df = pd.read_csv("data/fraudTest.csv")
-print(f"total baris test: {len(df):,} | fraud rate: {df['is_fraud'].mean():.4%}")
-
-# random sample, stratified so there are enough fraud rows for recall to mean something
-fraud = df[df.is_fraud == 1]
-legit = df[df.is_fraud == 0].sample(frac=1 / max(1, len(df[df.is_fraud == 0]) / (N_SAMPLE - len(fraud))), random_state=SEED)
-sample = pd.concat([fraud, legit]).sample(frac=1, random_state=SEED).reset_index(drop=True)
-print(f"sampel: {len(sample):,} baris | fraud {int(sample.is_fraud.sum()):,} ({sample.is_fraud.mean():.2%})")
-
-ts = pd.to_datetime(sample["trans_date_trans_time"], errors="coerce")
-dob = pd.to_datetime(sample["dob"], errors="coerce")
-age = ((ts - dob).dt.days / 365.25).fillna(40).astype(int)
-
-rows = []
-for i, r in enumerate(sample.itertuples(index=False)):
-    rows.append(
-        {
-            "location": r.state,
-            "amount": r.amt,
-            "customer_lat": r.lat,
-            "customer_long": r.long,
-            "merchant_lat": r.merch_lat,
-            "merchant_long": r.merch_long,
-            "customer_city_population": r.city_pop,
-            "age": int(age.iloc[i]),
-            "customer_gender": r.gender,
-            "customer_job": r.job,
-            "customer_place_name": r.city,
-            "customer_zip_code": str(r.zip),
-            "merchant_name": r.merchant,
-            "transaction_category": r.category,
-            "hour_of_day": int(ts.iloc[i].hour) if pd.notna(ts.iloc[i]) else 12,
-            "day_of_week": int(ts.iloc[i].weekday()) if pd.notna(ts.iloc[i]) else 0,
-        }
-    )
-
-X = pd.concat([build_features(d) for d in rows], ignore_index=True)
-pre = joblib.load(DEFAULT_PREPROCESSOR_PATH)
-model = joblib.load("models/ensemble_model_enhanced.joblib")
-p = model.predict_proba(pre.transform(X))[:, 1]
-y = sample.is_fraud.to_numpy()
-# weights so the effective prevalence matches the real data (0.386%) instead of
-# the 8.58% the sample happens to contain
-n_legit_all = int((df.is_fraud == 0).sum())
-n_legit_smp = int((sample.is_fraud == 0).sum())
-w = np.where(y == 1, 1.0, n_legit_all / max(1, n_legit_smp))
-amt = sample.amt.to_numpy()
-np.save("data/eval_p.npy", p)
-np.save("data/eval_y.npy", y)
-np.save("data/eval_amt.npy", amt)
-
-calibrator = joblib.load("models/calibrator.joblib")
-p_cal = np.clip(calibrator.predict(p), 0.0, 1.0)
-
-# Cost is kept in the same currency as `amt`, which is USD. A manual review is
-# assumed to cost about $1.56 (Rp 25,000 at 16,000). Change this one number if
-# your real review cost differs, the ranking of the thresholds follows it.
-REVIEW_COST_USD = 1.56
-
 from sklearn.metrics import average_precision_score, roc_auc_score
 
-metrics = {
-    "generated_at": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
-    "script": "scripts/eval_model.py",
-    "model": "models/ensemble_model_enhanced.joblib",
-    "sample_rows": int(len(sample)),
-    "sample_fraud_rows": int(sample.is_fraud.sum()),
-    "seed": SEED,
-    "auc_roc": round(roc_auc_score(y, p), 4),
-    "pr_auc": round(average_precision_score(y, p), 4),
-    "pr_auc_baseline": round(float(y.mean()), 4),
-    "brier_raw": round(float(((p - y) ** 2).mean()), 6),
-    "brier_calibrated": round(float(((p_cal - y) ** 2).mean()), 6),
-    "assumptions": {
-        "currency": "USD",
-        "review_cost_usd": REVIEW_COST_USD,
-    },
-    "thresholds": [],
-    "calibration": [],
-}
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-print(f"\nAUC-ROC   : {roc_auc_score(y, p):.4f}")
-print(f"PR-AUC    : {average_precision_score(y, p):.4f}  (baseline acak = {y.mean():.4f})")
+from features.feature_builder import FEATURE_COLUMNS, build_features_frame
+from scripts.train import REVIEW_COST_USD, THRESHOLD_GRID, to_api_frame
 
-print("\nthreshold | reviews | precision | recall | fraud lolos | cost (USD)")
-for thr in [0.30, 0.50, 0.60, 0.65, 0.70, 0.75, 0.80, 0.85, 0.90]:
-    flag = p >= thr
-    tp = int((flag & (y == 1)).sum())
-    fp = int((flag & (y == 0)).sum())
-    fn = int((~flag & (y == 1)).sum())
-    prec = (tp) / max(1e-9, tp + fp * (n_legit_all / max(1, n_legit_smp)))
-    rec = tp / max(1, tp + fn)
-    fp_eff = fp * (n_legit_all / max(1, n_legit_smp))
-    reviews = int(tp + fp_eff)
-    cost = int(fn * amt[y == 1].mean()) + int(fp_eff * REVIEW_COST_USD)
-    print(f"   {thr:.2f}   | {reviews:>7,}  | {prec:8.3f}  | {rec:.3f}  | {fn:>5,}  | {cost:>14,}")
-    metrics["thresholds"].append({
-        "threshold": thr,
-        "reviews": reviews,
-        "precision": round(prec, 3),
-        "recall": round(rec, 3),
-        "missed_fraud": fn,
-        "cost_usd": cost,
-    })
+TEST_CSV = "data/fraudTest.csv"
+CHUNK = 100_000
 
-print("\nkalibrasi (rata-rata prediksi vs aktual):")
-for lo, hi in [(0, .2), (.2, .4), (.4, .6), (.6, .8), (.8, 1.01)]:
-    m = (p >= lo) & (p < hi)
-    if m.sum():
-        print(f"  p {lo:.1f}-{hi:.1f}: n={int(m.sum()):>6,} | rata-rata prediksi {p[m].mean():.3f} | aktual {y[m].mean():.3f}")
-        metrics["calibration"].append({
-            "bucket": f"{lo:.1f}-{hi:.1f}",
-            "rows": int(m.sum()),
-            "predicted_mean": round(float(p[m].mean()), 3),
-            "calibrated_mean": round(float(p_cal[m].mean()), 3),
-            "actual": round(float(y[m].mean()), 3),
-        })
 
-out_path = "models/metrics.json"
-with open(out_path, "w", encoding="utf-8") as f:
-    json.dump(metrics, f, indent=2)
-print(f"\nmetrik ditulis ke {out_path}")
+def main() -> None:
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--model-dir", default="models")
+    parser.add_argument("--test-csv", default=TEST_CSV)
+    args = parser.parse_args()
+
+    model_dir = args.model_dir
+    pre = joblib.load(os.path.join(model_dir, "preprocessor.joblib"))
+    model = joblib.load(os.path.join(model_dir, "ensemble.joblib"))
+    calibrator_path = os.path.join(model_dir, "calibrator.joblib")
+    calibrator = joblib.load(calibrator_path) if os.path.exists(calibrator_path) else None
+    thresholds_path = os.path.join(model_dir, "thresholds.json")
+    thresholds = {}
+    if os.path.exists(thresholds_path):
+        with open(thresholds_path, encoding="utf-8") as f:
+            thresholds = json.load(f)
+
+    df = pd.read_csv(args.test_csv)
+    df["trans_date_trans_time"] = pd.to_datetime(df["trans_date_trans_time"], errors="coerce")
+    print(f"fraudTest.csv: {len(df):,} rows, fraud {df['is_fraud'].mean():.4%}, "
+          f"{df.trans_date_trans_time.min()} .. {df.trans_date_trans_time.max()}")
+
+    # ---- score the whole test file in chunks (memory) ----
+    p = np.empty(len(df), dtype=float)
+    p_cal = np.empty(len(df), dtype=float)
+    for start in range(0, len(df), CHUNK):
+        stop = min(start + CHUNK, len(df))
+        X = build_features_frame(to_api_frame(df.iloc[start:stop]))
+        Xt = pre.transform(X)
+        chunk_p = model.predict_proba(Xt)[:, 1]
+        p[start:stop] = chunk_p
+        p_cal[start:stop] = (
+            np.clip(calibrator.predict(chunk_p), 0.0, 1.0) if calibrator is not None else chunk_p
+        )
+        print(f"  scored {stop:,}/{len(df):,}", end="\r")
+    print()
+
+    y = df["is_fraud"].to_numpy()
+    amt = df["amt"].to_numpy()
+    mean_fraud_amount = float(amt[y == 1].mean())
+
+    metrics = {
+        "generated_at": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+        "script": "scripts/eval_model.py",
+        "model_dir": model_dir,
+        "test_file": "data/fraudTest.csv",
+        "test_rows": int(len(df)),
+        "test_from": str(df.trans_date_trans_time.min()),
+        "test_to": str(df.trans_date_trans_time.max()),
+        "test_fraud_rows": int(y.sum()),
+        "test_fraud_rate": round(float(y.mean()), 6),
+        "features": FEATURE_COLUMNS,
+        "auc_roc": round(float(roc_auc_score(y, p)), 4),
+        "pr_auc": round(float(average_precision_score(y, p)), 4),
+        "pr_auc_baseline": round(float(y.mean()), 4),
+        "brier_raw": round(float(((p - y) ** 2).mean()), 6),
+        "brier_calibrated": round(float(((p_cal - y) ** 2).mean()), 6),
+        "thresholds": thresholds,
+        "assumptions": {
+            "currency": "USD",
+            "review_cost_usd": REVIEW_COST_USD,
+            "mean_fraud_amount_usd": round(mean_fraud_amount, 2),
+        },
+        "candidate_thresholds": [],
+        "calibration": [],
+    }
+
+    print(f"\nAUC-ROC   : {metrics['auc_roc']:.4f}")
+    print(f"PR-AUC    : {metrics['pr_auc']:.4f}  (baseline acak = {metrics['pr_auc_baseline']:.4f})")
+    print(f"Brier     : raw {metrics['brier_raw']:.6f} | terkalibrasi {metrics['brier_calibrated']:.6f}")
+
+    print("\nthreshold | reviews | precision | recall | fraud lolos | cost (USD)")
+    for thr in THRESHOLD_GRID:
+        flag = p >= thr
+        tp = int((flag & (y == 1)).sum())
+        fp = int((flag & (y == 0)).sum())
+        fn = int((~flag & (y == 1)).sum())
+        reviews = tp + fp
+        prec = tp / reviews if reviews else 0.0
+        rec = tp / (tp + fn) if (tp + fn) else 0.0
+        cost = fn * mean_fraud_amount + fp * REVIEW_COST_USD
+        rows = {
+            "threshold": float(thr),
+            "reviews": reviews,
+            "precision": round(prec, 4),
+            "recall": round(rec, 4),
+            "missed_fraud": fn,
+            "cost_usd": round(float(cost), 2),
+        }
+        metrics["candidate_thresholds"].append(rows)
+        mark = ""
+        if thresholds and abs(thr - float(thresholds.get("review", -1))) < 1e-9:
+            mark = "  <- review"
+        if thresholds and abs(thr - float(thresholds.get("block", -1))) < 1e-9:
+            mark = "  <- block"
+        print(f"   {thr:.2f}   | {reviews:>7,}  | {prec:8.3f}  | {rec:.3f}  | {fn:>5,}  | {cost:>14,.2f}{mark}")
+
+    # decision table at the thresholds that were picked on validation
+    if thresholds:
+        review_t = float(thresholds["review"])
+        block_t = float(thresholds["block"])
+        block = p >= block_t
+        review = (p >= review_t) & ~block
+        allow = ~(block | review)
+        metrics["decisions"] = {
+            "review_threshold": review_t,
+            "block_threshold": block_t,
+            "block": {"rows": int(block.sum()), "fraud": int((block & (y == 1)).sum())},
+            "review": {"rows": int(review.sum()), "fraud": int((review & (y == 1)).sum())},
+            "allow": {"rows": int(allow.sum()), "fraud": int((allow & (y == 1)).sum())},
+        }
+        print(f"\nkeputusan di ambang validation (review {review_t:.2f} / block {block_t:.2f}):")
+        for name in ("block", "review", "allow"):
+            d = metrics["decisions"][name]
+            share = d["fraud"] / max(1, d["rows"])
+            print(f"  {name:>6}: {d['rows']:>8,} transaksi | {d['fraud']:>5,} fraud "
+                  f"({share:.2%} dari baris di grup ini)")
+
+    print("\nkalibrasi (rata-rata prediksi terkalibrasi vs aktual):")
+    for lo, hi in [(0, .05), (.05, .2), (.2, .4), (.4, .6), (.6, .8), (.8, 1.01)]:
+        m = (p_cal >= lo) & (p_cal < hi)
+        if m.sum():
+            actual = float(y[m].mean())
+            print(f"  p {lo:.2f}-{hi:.2f}: n={int(m.sum()):>7,} | prediksi {p_cal[m].mean():.4f} | aktual {actual:.4f}")
+            metrics["calibration"].append({
+                "bucket": f"{lo:.2f}-{hi:.2f}",
+                "rows": int(m.sum()),
+                "predicted_mean": round(float(p_cal[m].mean()), 4),
+                "actual": round(actual, 4),
+            })
+
+    out_path = os.path.join(model_dir, "metrics.json")
+    with open(out_path, "w", encoding="utf-8") as f:
+        json.dump(metrics, f, indent=2)
+    print(f"\nmetrik ditulis ke {out_path}")
+
+
+if __name__ == "__main__":
+    main()
