@@ -18,7 +18,6 @@ class PredictRequest(BaseModel):
     amount: float = Field(..., description="transaction amount")
 
     # ---------- transaction (optional) ----------
-    transaction_type: Optional[str] = Field(None, description="purchase / refund")
     transaction_category: Optional[str] = Field(None, description="food_dining, grocery_pos, ...")
     hour_of_day: Optional[int] = Field(None, ge=0, le=23)
     day_of_week: Optional[int] = Field(None, ge=0, le=6)
@@ -27,9 +26,6 @@ class PredictRequest(BaseModel):
     customer_lat: Optional[float] = None
     customer_long: Optional[float] = None
     customer_city_population: Optional[float] = Field(None, ge=0)
-    customer_no_transactions: Optional[float] = Field(None, ge=0)
-    customer_no_orders: Optional[float] = Field(None, ge=0)
-    customer_no_payments: Optional[float] = Field(None, ge=0)
     age: Optional[int] = Field(None, ge=0, le=120)
     customer_gender: Optional[str] = None
     customer_job: Optional[str] = None
@@ -37,14 +33,16 @@ class PredictRequest(BaseModel):
     customer_zip_code: Optional[str] = None
 
     # ---------- merchant (optional) ----------
-    merchant_id: Optional[float] = None
     merchant_name: Optional[str] = None
     merchant_lat: Optional[float] = None
     merchant_long: Optional[float] = None
 
-    # ---------- aggregates from the training data (optional) ----------
-    fraud_rate_by_location: Optional[float] = Field(None, ge=0, le=1)
-    mean_amount_by_location: Optional[float] = Field(None, ge=0)
+    # Fields that used to live here and are gone on purpose (Tahap 1): nothing
+    # is taken from the label or from other rows any more.
+    #   customer_no_transactions / _orders / _payments   never existed in the data
+    #   transaction_type, merchant_id                    never existed in the data
+    #   fraud_rate_by_location                           was the label itself
+    #   mean_amount_by_location                          a mean over the whole frame
 
     @field_validator("amount")
     @classmethod

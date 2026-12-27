@@ -49,9 +49,14 @@ size, the API URL the UI points at).
 ## Request format
 
 `location` and `amount` are required. Everything else is optional: transaction
-category, hour of day, age, merchant fields, per-location aggregates. The full
-list of fields is in `schemas/request_schema.py`. Fields you leave out get safe
-defaults from `features/feature_builder.py`.
+category, hour of day, age, merchant fields, coordinates. The full list of fields
+is in `schemas/request_schema.py`. Fields you leave out get safe defaults from
+`features/feature_builder.py`.
+
+Only fields that exist at the moment the transaction happens are accepted. There
+are no per-location aggregates any more: `fraud_rate_by_location` was the label
+itself (`groupby(location)['is_fraud'].mean()`), so it and the other
+whole-frame features were removed in Tahap 1 — see `models/MODEL_CARD.md`.
 
 ```bash
 curl -X POST http://127.0.0.1:5001/predict \
@@ -66,7 +71,7 @@ The response:
   "fraud_probability": 0.0321,
   "is_fraud": false,
   "decision": "ALLOW",
-  "threshold": 0.6,
+  "threshold": 0.4,
   "latency_ms": 12.4,
   "top_factors": []
 }
@@ -81,11 +86,14 @@ to edit code to tune them:
 
 | Env var | Default | Meaning |
 |---|---|---|
-| `FRAUD_REVIEW_THRESHOLD` | `0.6` | at or above this, decision is `REVIEW` |
-| `FRAUD_BLOCK_THRESHOLD` | `0.85` | at or above this, decision is `BLOCK` |
+| `FRAUD_REVIEW_THRESHOLD` | `0.40` | at or above this, decision is `REVIEW` |
+| `FRAUD_BLOCK_THRESHOLD` | `0.95` | at or above this, decision is `BLOCK` |
 
-Below the review threshold the decision is `ALLOW`. The cost curve I used to
-pick these numbers is in `artifacts/reports/model-evaluation.html`.
+Below the review threshold the decision is `ALLOW`. The defaults are not typed in
+code: they are read from `models/thresholds.json`, which `scripts/train.py` writes
+from the validation window (newest 15% of `fraudTrain.csv`). The test file never
+picks a threshold. The cost curve behind them is in
+`artifacts/reports/model-evaluation.html`.
 
 ## Tests
 
@@ -94,9 +102,10 @@ pip install -r requirements-dev.txt
 pytest -q
 ```
 
-Two tests. `tests/test_api.py` calls `/predict` through the Flask test client.
-`tests/test_integration.py` starts the server in a subprocess and sends a real
-request, which is why a full run takes about 40 seconds.
+Nineteen tests. `tests/test_api.py` calls `/predict` through the Flask test client,
+`tests/test_feature_builder.py` pins the feature set and checks that the single-row
+and whole-frame builders agree, and `tests/test_integration.py` starts the server
+in a subprocess and sends a real request.
 
 ## Load test
 
@@ -130,19 +139,36 @@ the response times above, so the HTTP layer adds little.
 ## Retraining
 
 ```bash
-python scripts/train.py --rows 50000
+python scripts/train.py --out models/candidate     # ~25 seconds on the full file
+python scripts/eval_model.py --model-dir models    # scores the whole fraudTest.csv
+python scripts/make_report.py                      # rewrites the HTML report
 ```
 
-The features are built with the same `build_features` the API uses, so a retrained
-model cannot see a different feature set than the one it is scored with. The
-script writes `preprocessor.joblib`, `ensemble.joblib` and `metrics.json` into
-`models/candidate/`, which is gitignored: it never overwrites the model `app.py`
-loads. Promoting is a manual step, on purpose.
+Rules the training script enforces:
 
-On 50,000 rows of `fraudTrain.csv` (2.5 minutes): AUC 0.9579, PR-AUC 0.472. The
-shipped model scores 0.9963 / 0.9753 because it was trained on the merged
-three-dataset frame from the notebook, with more rows. This script only uses
-`fraudTrain.csv`, so its numbers are the floor, not a replacement benchmark.
+- `fraudTrain.csv` is the only source. `fraudTest.csv` is never opened by training.
+- The split is by **time**: the newest 15% of `fraudTrain.csv` is the validation
+  window, so validation is always newer than training.
+- Validation chooses the isotonic calibrator and both thresholds. Test only reports.
+- Features come from `features/feature_builder.py`, the same code the API runs, so
+  a retrained model cannot see a different feature set than the one it is scored with.
+
+The script writes `preprocessor.joblib`, `ensemble.joblib`, `calibrator.joblib`,
+`thresholds.json` and `train_metrics.json` into `models/candidate/`, which is
+gitignored: it never overwrites the model `app.py` loads. Promoting is a manual
+step, on purpose.
+
+Shipped model, trained on the full file:
+
+| | Validation | Test (555,719 rows) |
+|---|---|---|
+| AUC-ROC | 0.9826 | 0.9770 |
+| PR-AUC | 0.5021 | 0.4134 (random 0.0039) |
+
+The previous card claimed 0.9963 / 0.9753. Those numbers were leaky: a feature
+built from the label (`fraud_rate_by_location`), card aggregates computed over the
+whole frame, and a PR-AUC measured on a sample with 22× the real fraud rate. The
+lower numbers here are the first honest reading, not a regression.
 
 ## Monitoring
 
@@ -152,7 +178,7 @@ collector without a parser:
 ```json
 {"ts": "2026-12-25T07:19:33Z", "level": "INFO", "logger": "fraud",
  "msg": "fraud_decision", "fraud_probability": 0.4919, "decision": "ALLOW",
- "threshold": 0.6, "latency_ms": 15.57, "amount": 250.0,
+ "threshold": 0.4, "latency_ms": 15.57, "amount": 250.0,
  "location": "1", "took_ms": 16.08}
 ```
 
@@ -186,8 +212,9 @@ curl http://127.0.0.1:5001/metrics
 | `features/` | inference, feature building, explainer, category lists |
 | `models/` | model, preprocessor, calibrator. See `models/MODEL_CARD.md` for the metrics, thresholds and limitations |
 | `schemas/` | request validation |
-| `scripts/eval_model.py` | model evaluation on the real test data |
-| `scripts/train.py` | retrains the ensemble from `data/fraudTrain.csv` |
+| `scripts/eval_model.py` | scores the whole `fraudTest.csv`, writes `models/metrics.json` |
+| `scripts/train.py` | time-split training from `data/fraudTrain.csv` |
+| `scripts/make_report.py` | rebuilds the HTML report from `models/metrics.json` |
 | `artifacts/` | HTML evaluation reports |
 | `load_tests/` | locust file and the recorded run |
 | `frontend/`, `mobile/` | HTML/PWA dashboard served at `/` by `app.py`, plus a Capacitor scaffold. Streamlit stays the deployed UI |
@@ -237,13 +264,12 @@ pinned by a test), optional fields in `schemas/request_schema.py`, then
 when an aggregate is unavailable; the existing pattern (leave it NaN, let the
 trained imputer fill it) already covers that.
 
-**Further fine-tuning.** Hyperparameter search on the VotingClassifier with
-cross-validation kept separate from the test split, re-checking the ensemble
-weights `[0.3, 0.3, 0.4]` instead of inheriting them from the notebook. After any
-retrain the isotonic calibrator has to be refitted and the calibration table and
-cost curve recomputed, then the thresholds re-picked from the new table. Compare
-the new `models/metrics.json` against the old one rather than replacing it
-quietly.
+**Further fine-tuning (Tahap 2).** Compare the ensemble against Logistic
+Regression alone and against one boosting model, and with and without SMOTE —
+RUS + SMOTE currently leaves 12,746 training rows out of 1.1 M, which is a lot of
+discarded data. Report recall, precision, PR-AUC, cost and review volume per
+variant. Hyperparameter search on validation, never on test. After any retrain the
+calibrator and thresholds are refitted from validation and the report regenerated.
 
 **Testing on a sandbox VM or on Kubernetes.** Today it runs as `python app.py` on
 a laptop, plus CI on the GitHub runner. Next step is a clean VM (multipass,

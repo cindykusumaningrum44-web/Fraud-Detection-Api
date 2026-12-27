@@ -98,10 +98,10 @@ def load_diagnostics(exc: BaseException) -> str:
         lines.append(f"features.inference: import failed ({type(ie).__name__}: {ie})")
         paths = ((
             "model",
-            os.path.join(BASE_DIR, "models", "ensemble_model_enhanced.joblib"),
+            os.path.join(BASE_DIR, "models", "ensemble.joblib"),
         ), (
             "preprocessor",
-            os.path.join(BASE_DIR, "models", "preprocessor_enhanced.joblib"),
+            os.path.join(BASE_DIR, "models", "preprocessor.joblib"),
         ))
 
     for label, path in paths:
@@ -341,8 +341,8 @@ st.markdown(
 # prediksi yang baru saja dijalankan.
 
 with st.form("predict_form"):
-    tab_trx, tab_cust, tab_merch, tab_adv = st.tabs(
-        ["💳 Transaction", "👤 Customer", "🏪 Merchant", "🔧 Advanced"]
+    tab_trx, tab_cust, tab_merch = st.tabs(
+        ["💳 Transaction", "👤 Customer", "🏪 Merchant"]
     )
 
     with tab_trx:
@@ -367,7 +367,6 @@ with st.form("predict_form"):
 
         c3, c4 = st.columns(2)
         with c3:
-            transaction_type = cat_select("Transaction type", "transaction_type", 2)
             transaction_category = cat_select(
                 "Transaction category", "transaction_category", 2
             )
@@ -416,17 +415,6 @@ with st.form("predict_form"):
             "City population", min_value=0, value=5000, step=1000
         )
 
-        c7, c8, c9 = st.columns(3)
-        customer_no_transactions = c7.number_input(
-            "No. transactions", min_value=0, value=4, step=1
-        )
-        customer_no_orders = c8.number_input(
-            "No. orders", min_value=0, value=3, step=1
-        )
-        customer_no_payments = c9.number_input(
-            "No. payments", min_value=0, value=5, step=1
-        )
-
         c10, c11 = st.columns(2)
         customer_lat = c10.number_input(
             "Customer lat", value=34.05, step=0.01, format="%.4f",
@@ -442,7 +430,6 @@ with st.form("predict_form"):
             "Merchant name", ["(empty)"] + CATS.get("merchant_name", []), index=0
         )
         merchant_name = None if merchant_name == "(empty)" else merchant_name
-        merchant_id = c2.number_input("Merchant ID", min_value=0.0, value=500.0, step=1.0)
 
         c3, c4 = st.columns(2)
         merchant_lat = c3.number_input(
@@ -450,20 +437,6 @@ with st.form("predict_form"):
         )
         merchant_long = c4.number_input(
             "Merchant long", value=-118.25, step=0.01, format="%.4f"
-        )
-
-    with tab_adv:
-        st.caption(
-            "Aggregates from the training data (optional). Left at 0, derived "
-            "features such as amount_deviation_from_location_mean stay empty."
-        )
-        c1, c2 = st.columns(2)
-        fraud_rate_by_location = c1.number_input(
-            "Fraud rate by location", min_value=0.0, max_value=1.0, value=0.0,
-            step=0.01, format="%.3f",
-        )
-        mean_amount_by_location = c2.number_input(
-            "Mean amount by location", min_value=0.0, value=0.0, step=10.0
         )
 
     submitted = st.form_submit_button("🔍 Check Transaction", width="stretch")
@@ -474,7 +447,6 @@ if submitted:
     payload = {
         "location": location,
         "amount": float(amount),
-        "transaction_type": transaction_type,
         "transaction_category": transaction_category,
         "hour_of_day": hour_of_day,
         "day_of_week": day_of_week,
@@ -484,17 +456,11 @@ if submitted:
         "customer_place_name": customer_place_name,
         "customer_zip_code": customer_zip_code,
         "customer_city_population": float(customer_city_population),
-        "customer_no_transactions": float(customer_no_transactions),
-        "customer_no_orders": float(customer_no_orders),
-        "customer_no_payments": float(customer_no_payments),
         "customer_lat": float(customer_lat),
         "customer_long": float(customer_long),
         "merchant_name": merchant_name,
-        "merchant_id": float(merchant_id),
         "merchant_lat": float(merchant_lat),
         "merchant_long": float(merchant_long),
-        "fraud_rate_by_location": float(fraud_rate_by_location),
-        "mean_amount_by_location": float(mean_amount_by_location),
     }
 
     res = None

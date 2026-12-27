@@ -1,0 +1,8 @@
+{
+  "review": 0.4,
+  "block": 0.95,
+  "chosen_on": "validation (newest 15% of fraudTrain)",
+  "basis": "review = cost minimum; block = lowest threshold with precision >= 90%",
+  "review_cost_usd": 1.56,
+  "mean_fraud_amount_usd": 533.19
+}

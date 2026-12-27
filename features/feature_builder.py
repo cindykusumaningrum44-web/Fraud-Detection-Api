@@ -1,3 +1,31 @@
+"""
+Build the feature row the model is scored on.
+
+Data rule for this file (Tahap 1): **every feature has to be knowable at the
+moment the transaction is authorised.** So:
+
+- Nothing is computed from the label (`is_fraud`). The old
+  `fraud_rate_by_location` was `groupby(location)['is_fraud'].mean()`, i.e. the
+  answer was in the input.
+- Nothing is computed from other rows. The old
+  `customer_no_transactions` / `avg_amount_per_transaction` were card level
+  aggregates over the whole dataset, so a test row contributed to its own
+  feature. Group means over the frame are gone too
+  (`mean_amount_by_location`, `amount_deviation_from_location_mean`).
+- No field that the API can never see. `customer_no_orders`,
+  `customer_no_payments`, `transaction_type` and `merchant_id` never existed in
+  the dataset, so they were always NaN and always filled by the imputer.
+
+What is left is the transaction itself, its merchant, the customer's static
+profile and the time it happened. Historical behaviour (e.g. "how many times
+did this card transact in the last hour") is a feature worth having, but it
+needs a feature store that does not exist yet - see MODEL_CARD, limitations.
+
+The training script (`scripts/train.py`) and the API call the same pair of
+functions here: `build_features` for one request dict, `build_features_frame`
+for a whole training frame. A test asserts the two agree row for row.
+"""
+
 import math
 import os
 from datetime import datetime
@@ -7,7 +35,7 @@ import numpy as np
 import pandas as pd
 
 BASE_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-PREPROCESSOR_PATH = os.path.join(BASE_DIR, "models", "preprocessor_enhanced.joblib")
+PREPROCESSOR_PATH = os.path.join(BASE_DIR, "models", "preprocessor.joblib")
 
 # COLUMN ORDER FROM TRAINING, THE ORDER IS NOT OPTIONAL
 FEATURE_COLUMNS = [
@@ -19,28 +47,29 @@ FEATURE_COLUMNS = [
     "merchant_long",
     "distance_customer_merchant",
     "customer_city_population",
-    "customer_no_transactions",
-    "customer_no_orders",
-    "customer_no_payments",
-    "payments_per_order_ratio",
-    "transactions_per_customer_ratio",
     "age",
     "customer_gender",
     "customer_job",
     "customer_place_name",
     "customer_zip_code",
-    "merchant_id",
     "merchant_name",
-    "transaction_type",
     "transaction_category",
     "hour_of_day",
     "day_of_week",
-    "fraud_rate_by_location",
-    "mean_amount_by_location",
-    "avg_amount_per_transaction",
     "amount_per_city_pop",
-    "amount_deviation_from_location_mean",
 ]
+
+CATEGORICAL_COLUMNS = [
+    "location",
+    "customer_gender",
+    "customer_job",
+    "customer_place_name",
+    "customer_zip_code",
+    "merchant_name",
+    "transaction_category",
+]
+
+NUMERIC_COLUMNS = [c for c in FEATURE_COLUMNS if c not in CATEGORICAL_COLUMNS]
 
 
 def _num(value: Any, default: float = 0.0) -> float:
@@ -60,11 +89,18 @@ def _num(value: Any, default: float = 0.0) -> float:
     return value
 
 
-# Full state name <-> abbreviation. The model was trained on FULL NAMES
-# (notebook: df['location'] = df['state'].map(us_reverse)). Sending a raw "NY"
-# means OneHotEncoder has never seen it (handle_unknown='ignore'), every
-# categorical feature is zero and the prediction comes out the same for any
-# input. So map it here.
+def _num_opt(value: Any) -> float:
+    """A number, or NaN when the field was not sent (which means unknown)."""
+    if value is None:
+        return float("nan")
+    if isinstance(value, str) and not value.strip():
+        return float("nan")
+    return _num(value, float("nan"))
+
+
+# Full state name <-> abbreviation. The model is trained on FULL NAMES, so a raw
+# "NY" has to be expanded or OneHotEncoder (handle_unknown='ignore') zeroes every
+# categorical feature and the prediction comes out the same for any input.
 _ABBREV_TO_STATE = {
     "AL": "Alabama", "AK": "Alaska", "AZ": "Arizona", "AR": "Arkansas",
     "CA": "California", "CO": "Colorado", "CT": "Connecticut",
@@ -85,6 +121,22 @@ _ABBREV_TO_STATE = {
     "GU": "Guam", "MP": "Northern Mariana Islands", "PR": "Puerto Rico",
     "UM": "United States Minor Outlying Islands", "VI": "Virgin Islands, U.S.",
 }
+_STATE_BY_LOWER = {v.lower(): v for v in _ABBREV_TO_STATE.values()}
+
+
+def _location(value: Any) -> str:
+    """Normalise one location to the training format: the full state name."""
+    if isinstance(value, (int, float)) and not isinstance(value, bool):
+        return "nan"  # numeric ids have no counterpart in the training data
+    if value is None:
+        return "nan"
+    text = str(value).strip()
+    if not text:
+        return "nan"
+    abbrev = text.upper()
+    if abbrev in _ABBREV_TO_STATE:
+        return _ABBREV_TO_STATE[abbrev]
+    return _STATE_BY_LOWER.get(text.lower(), text)
 
 
 def _cat(value: Any) -> str:
@@ -103,144 +155,95 @@ def _cat(value: Any) -> str:
     return text if text else "nan"
 
 
-def _num_opt(value: Any) -> float:
-    """A number, or NaN when the field was not sent (which means unknown)."""
-    if value is None:
-        return float("nan")
-    if isinstance(value, str) and not value.strip():
-        return float("nan")
-    return _num(value, float("nan"))
-
-
-def _ratio_opt(num: float, den: float) -> float:
-    """A ratio, NaN when either side is unknown."""
-    if pd.isna(num) or pd.isna(den):
-        return float("nan")
-    return float(num) / float(den) if den else 0.0
-
-
-def _location(value: Any) -> str:
-    """Normalise location to the training format: the full state name."""
-    if isinstance(value, (int, float)) and not isinstance(value, bool):
-        return "nan"  # numeric ids have no counterpart in the training data
-    text = _cat(value)
-    if text == "nan":
-        return "nan"
-    abbrev = text.upper()
-    if abbrev in _ABBREV_TO_STATE:
-        return _ABBREV_TO_STATE[abbrev]
-    for name in _ABBREV_TO_STATE.values():
-        if name.lower() == text.lower():
-            return name
-    return text
-
-
-def haversine_km(lat1: float, lon1: float, lat2: float, lon2: float) -> float:
+def haversine_km(lat1, lon1, lat2, lon2):
+    """Great circle distance in km. Works on scalars and on numpy arrays."""
     r = 6371.0
-    p1, p2 = math.radians(lat1), math.radians(lat2)
+    p1, p2 = np.radians(lat1), np.radians(lat2)
     dp = p2 - p1
-    dl = math.radians(lon2 - lon1)
-    a = math.sin(dp / 2) ** 2 + math.cos(p1) * math.cos(p2) * math.sin(dl / 2) ** 2
-    return 2 * r * math.asin(math.sqrt(a))
-
-
-def _ratio(num: float, den: float) -> float:
-    return float(num) / float(den) if den else 0.0
+    dl = np.radians(np.asarray(lon2) - np.asarray(lon1))
+    a = np.sin(dp / 2) ** 2 + np.cos(p1) * np.cos(p2) * np.sin(dl / 2) ** 2
+    return 2 * r * np.arcsin(np.sqrt(a))
 
 
 def build_features(input_data: Dict[str, Any]) -> pd.DataFrame:
     """
-    Build one row with the 29 features in training order.
+    Build one row with the 18 features in training order.
 
-    Features that were sent are used as they are. Derived ones (distance, the
-    ratios, amount_per_city_pop, the deviation) are computed here. Anything
-    missing gets a safe default: 0, np.nan, or the current time.
+    Features that were sent are used as they are. The derived ones (distance,
+    amount_per_city_pop) are computed here from this row only. Anything missing
+    gets NaN, which the imputer inside the preprocessor fills with the training
+    mean; hour_of_day and day_of_week fall back to the current time.
     """
-
     now = datetime.now()
+    row = dict(input_data)
+    if row.get("hour_of_day") in (None, ""):
+        row["hour_of_day"] = now.hour
+    if row.get("day_of_week") in (None, ""):
+        row["day_of_week"] = now.weekday()
+    return build_features_frame(pd.DataFrame([row]))
 
-    amount = _num_opt(input_data.get("amount"))
 
-    customer_lat = _num_opt(input_data.get("customer_lat"))
-    customer_long = _num_opt(input_data.get("customer_long"))
-    merchant_lat = _num_opt(input_data.get("merchant_lat"))
-    merchant_long = _num_opt(input_data.get("merchant_long"))
+def build_features_frame(df: pd.DataFrame) -> pd.DataFrame:
+    """Vectorised build for a whole frame of API shaped columns.
 
-    city_pop = _num_opt(input_data.get("customer_city_population"))
-    no_trx = _num_opt(input_data.get("customer_no_transactions"))
-    no_orders = _num_opt(input_data.get("customer_no_orders"))
-    no_payments = _num_opt(input_data.get("customer_no_payments"))
+    `df` is expected to carry the field names of the /predict payload
+    (amount, location, customer_lat, ...). Missing columns are treated as NaN.
+    """
+    def col(name: str) -> pd.Series:
+        if name in df.columns:
+            return df[name]
+        return pd.Series([np.nan] * len(df), index=df.index)
 
-    mean_amount_loc = _num_opt(input_data.get("mean_amount_by_location"))
+    amount = pd.to_numeric(col("amount"), errors="coerce")
+    customer_lat = pd.to_numeric(col("customer_lat"), errors="coerce")
+    customer_long = pd.to_numeric(col("customer_long"), errors="coerce")
+    merchant_lat = pd.to_numeric(col("merchant_lat"), errors="coerce")
+    merchant_long = pd.to_numeric(col("merchant_long"), errors="coerce")
+    city_pop = pd.to_numeric(col("customer_city_population"), errors="coerce")
+    age = pd.to_numeric(col("age"), errors="coerce")
 
-    # only compute the distance when the coordinates are actually there
-    has_coords = not any(
-        pd.isna(v) for v in (customer_lat, customer_long, merchant_lat, merchant_long)
+    coords_ok = customer_lat.notna() & customer_long.notna() & merchant_lat.notna() & merchant_long.notna()
+    distance = pd.Series(np.nan, index=df.index, dtype=float)
+    if coords_ok.any():
+        distance.loc[coords_ok] = haversine_km(
+            customer_lat[coords_ok].to_numpy(),
+            customer_long[coords_ok].to_numpy(),
+            merchant_lat[coords_ok].to_numpy(),
+            merchant_long[coords_ok].to_numpy(),
+        )
+
+    with np.errstate(divide="ignore", invalid="ignore"):
+        per_city_pop = amount / city_pop
+
+    def cat_col(name: str) -> pd.Series:
+        s = col(name).astype("string").str.strip()
+        return s.fillna("nan").replace("", "nan").astype(str)
+
+    loc = col("location")
+    location = loc.map(_location) if len(df) else pd.Series([], dtype=str)
+
+    out = pd.DataFrame(
+        {
+            "location": location,
+            "amount": amount,
+            "customer_lat": customer_lat,
+            "customer_long": customer_long,
+            "merchant_lat": merchant_lat,
+            "merchant_long": merchant_long,
+            "distance_customer_merchant": distance,
+            "customer_city_population": city_pop,
+            "age": age,
+            "customer_gender": cat_col("customer_gender"),
+            "customer_job": cat_col("customer_job"),
+            "customer_place_name": cat_col("customer_place_name"),
+            "customer_zip_code": cat_col("customer_zip_code"),
+            "merchant_name": cat_col("merchant_name"),
+            "transaction_category": cat_col("transaction_category"),
+            "hour_of_day": pd.to_numeric(col("hour_of_day"), errors="coerce"),
+            "day_of_week": pd.to_numeric(col("day_of_week"), errors="coerce"),
+            "amount_per_city_pop": per_city_pop,
+        },
+        index=df.index,
     )
-    distance = (
-        haversine_km(customer_lat, customer_long, merchant_lat, merchant_long)
-        if has_coords
-        else float("nan")
-    )
 
-    hour = input_data.get("hour_of_day")
-    hour = int(_num(hour, now.hour))
-    dow = input_data.get("day_of_week")
-    dow = int(_num(dow, now.weekday()))
-
-    feature_dict = {
-        "location": _location(input_data.get("location")),
-        "amount": amount,
-
-        # customer
-        "customer_lat": customer_lat,
-        "customer_long": customer_long,
-        "customer_city_population": city_pop,
-        "customer_no_transactions": no_trx,
-        "customer_no_orders": no_orders,
-        "customer_no_payments": no_payments,
-        "payments_per_order_ratio": _ratio_opt(no_payments, no_orders),
-        "transactions_per_customer_ratio": _ratio_opt(no_trx, no_orders),
-        "age": _num_opt(input_data.get("age")),
-        "customer_gender": _cat(input_data.get("customer_gender")),
-        "customer_job": _cat(input_data.get("customer_job")),
-        "customer_place_name": _cat(input_data.get("customer_place_name")),
-        "customer_zip_code": _cat(input_data.get("customer_zip_code")),
-
-        # merchant
-        "merchant_id": _num_opt(input_data.get("merchant_id")),
-        "merchant_name": _cat(input_data.get("merchant_name")),
-        "merchant_lat": merchant_lat,
-        "merchant_long": merchant_long,
-
-        # transaction
-        "transaction_type": _cat(input_data.get("transaction_type")),
-        "transaction_category": _cat(input_data.get("transaction_category")),
-
-        # time
-        "hour_of_day": hour,
-        "day_of_week": dow,
-
-        # engineered / aggregate
-        "distance_customer_merchant": distance,
-        "fraud_rate_by_location": _num_opt(input_data.get("fraud_rate_by_location")),
-        "mean_amount_by_location": mean_amount_loc,
-        "avg_amount_per_transaction": _ratio_opt(amount, no_trx),
-        "amount_per_city_pop": _ratio_opt(amount, city_pop),
-        "amount_deviation_from_location_mean": (
-            amount - mean_amount_loc
-            if not (pd.isna(amount) or pd.isna(mean_amount_loc))
-            else float("nan")
-        ),
-    }
-
-    df = pd.DataFrame([feature_dict])
-
-    # the column order must match training
-    df = df[FEATURE_COLUMNS]
-
-    # NaN here is deliberate. The num_pipeline in the preprocessor carries a
-    # SimpleImputer(strategy='mean') fitted during training, so NaN ends up as
-    # the training mean (z = 0, neutral). Filling in a raw 0 instead would turn
-    # avg_amount_per_transaction into z = -67 and drown out every other signal.
-    return df
+    return out[FEATURE_COLUMNS]

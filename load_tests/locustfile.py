@@ -12,17 +12,13 @@ import random
 
 from locust import HttpUser, between, task
 
-# Only the fields the schema actually accepts. Everything else (derived ratios,
-# per-location aggregates) is filled in by features/feature_builder.py.
+# Only the fields the schema actually accepts. The derived ones (distance,
+# amount_per_city_pop) are computed by features/feature_builder.py.
 BASE_TRANSACTION = {
     "location": "New York",
-    "transaction_type": "online",
     "transaction_category": "retail",
     "day_of_week": 2,
-    "customer_city_population": 0,
-    "customer_no_transactions": 0,
-    "customer_no_orders": 0,
-    "customer_no_payments": 0,
+    "customer_city_population": 5000,
     "merchant_name": "TestA",
 }
 
