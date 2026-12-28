@@ -1,0 +1,59 @@
+name: Retrain (scheduled)
+
+# Trains a candidate and uploads its metrics. It never touches production: promotion
+# still goes through scripts/promote_model.py, which refuses a worse model.
+
+on:
+  schedule:
+    - cron: "0 3 * * 1" # Monday 03:00 UTC
+  workflow_dispatch:
+
+jobs:
+  retrain:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+          cache: pip
+
+      - name: Install dependencies
+        run: pip install -r requirements-dev.txt
+
+      # The datasets (346 MB) are not in git. Point DATASET_URL at a tarball or a
+      # direct link and the job downloads it; leave it empty and the job just
+      # reports that there is nothing to train on.
+      - name: Fetch training data
+        env:
+          DATASET_URL: ${{ secrets.DATASET_URL }}
+        run: |
+          mkdir -p data
+          if [ -n "$DATASET_URL" ]; then
+            curl -fsSL "$DATASET_URL" -o data/fraudTrain.csv
+            echo "fraudTrain.csv: $(wc -l < data/fraudTrain.csv) lines"
+          else
+            echo "::notice::DATASET_URL secret is empty - training step is skipped"
+          fi
+
+      - name: Train and evaluate the candidate
+        run: |
+          if [ ! -f data/fraudTrain.csv ] || [ ! -f data/fraudTest.csv ]; then
+            echo "::notice::datasets missing - nothing to train"
+            exit 0
+          fi
+          python scripts/train.py --rows 200000
+          python scripts/eval_model.py --model-dir models/candidate
+
+      - name: Candidate metrics
+        run: |
+          if [ -f models/candidate/metrics.json ]; then
+            python -c "import json; m=json.load(open('models/candidate/metrics.json')); print('AUC-ROC', m['auc_roc'], '| PR-AUC', m['pr_auc'], '| Brier', m['brier_calibrated'])"
+          fi
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: candidate-metrics
+          path: models/candidate/metrics.json
+          if-no-files-found: ignore

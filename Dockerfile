@@ -15,6 +15,10 @@ RUN pip install --no-cache-dir -r requirements.txt
 
 COPY . .
 
+# Jangan jalan sebagai root: kalau ada celah di Flask, yang bocor cuma user biasa.
+RUN useradd -m -u 1001 appuser && chown -R appuser /app
+USER appuser
+
 EXPOSE 5001
 
 HEALTHCHECK --interval=30s --timeout=5s --start-period=25s --retries=3 \

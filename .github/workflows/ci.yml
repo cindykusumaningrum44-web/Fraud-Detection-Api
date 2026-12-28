@@ -4,6 +4,7 @@ on:
   push:
     branches: [main]
   pull_request:
+  workflow_dispatch:
 
 jobs:
   test:
@@ -44,3 +45,52 @@ jobs:
           echo "container never became healthy, last log lines:"
           docker logs fraud-api
           exit 1
+
+  scan:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Build image tagged with the commit
+        run: docker build -t fraud-api:${{ github.sha }} .
+
+      - name: Trivy scan (fails on unfixed CRITICAL/HIGH)
+        uses: aquasecurity/trivy-action@0.28.0
+        with:
+          image-ref: fraud-api:${{ github.sha }}
+          severity: CRITICAL,HIGH
+          exit-code: "1"
+          ignore-unfixed: true
+
+  loadtest:
+    # Manual only: it starts a real server and hammers it for 30 seconds.
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+          cache: pip
+
+      - name: Install dependencies
+        run: pip install -r requirements-dev.txt
+
+      - name: Start the API with the rate limit off
+        env:
+          FRAUD_RATE_LIMIT: "0"
+        run: |
+          python app.py &
+          for i in $(seq 1 30); do
+            if curl -sf http://127.0.0.1:5001/health; then break; fi
+            sleep 2
+          done
+
+      - name: Locust, 20 users, 30 seconds
+        run: |
+          locust -f load_tests/locustfile.py --host http://127.0.0.1:5001 \
+            --headless -u 20 -r 5 -t 30s --csv=load_results
+
+      - name: Fail when p95 > 100 ms or any request failed
+        run: python scripts/check_load.py load_results_stats.csv

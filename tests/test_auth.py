@@ -31,3 +31,26 @@ def test_health_is_public_even_with_a_key(monkeypatch):
     monkeypatch.setattr(app_module, "API_KEY", "rahasia")
     client = app.test_client()
     assert client.get("/health").status_code == 200
+
+
+def test_production_refuses_to_start_without_a_key():
+    import os
+    import subprocess
+    import sys
+
+    base_dir = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    env = os.environ.copy()
+    env["FRAUD_ENV"] = "production"
+    env.pop("FRAUD_API_KEY", None)
+
+    result = subprocess.run(
+        [sys.executable, "-c", "import app"],
+        cwd=base_dir,
+        env=env,
+        capture_output=True,
+        text=True,
+        timeout=300,
+    )
+
+    assert result.returncode != 0
+    assert "FRAUD_API_KEY is required" in result.stderr
