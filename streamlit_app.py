@@ -239,37 +239,41 @@ def render_result(res: dict, payload_sent: dict) -> None:
     decision = res.get("decision", "-")
 
     with st.container(border=True):
-        st.badge(
-            decision,
-            icon=DECISION_ICON.get(decision),
-            color=DECISION_BADGE.get(decision, "gray"),
-        )
-        st.write(DECISION_COPY.get(decision, "Prediction completed."))
-        st.progress(min(max(prob, 0.0), 1.0))
+        with st.container(horizontal=True, vertical_alignment="center", gap="small"):
+            st.badge(
+                decision,
+                icon=DECISION_ICON.get(decision),
+                color=DECISION_BADGE.get(decision, "gray"),
+            )
+            st.caption(DECISION_COPY.get(decision, "Prediction completed."))
 
-        with st.container(horizontal=True, gap="medium"):
-            if calib is not None:
-                st.metric(
-                    "Fraud probability",
-                    f"{float(calib):.2%}",
-                    help="Calibrated on the test split: 2.1% means about 2 of 100 "
-                    "transactions this risky really were fraud.",
-                    border=True,
-                    width=200,
-                )
-            st.metric(
-                "Risk score",
-                f"{prob:.2%}",
-                help="Raw model score. The decision threshold is applied to this number.",
+        st.progress(
+            min(max(prob, 0.0), 1.0),
+            text=f"Risk score {prob:.2%}",
+        )
+
+        # Three metrics share the column width, so they stay on one row instead of
+        # wrapping one per line in a narrow column.
+        prob_col, score_col, latency_col = st.columns(3, gap="small")
+        if calib is not None:
+            prob_col.metric(
+                "Fraud probability",
+                f"{float(calib):.2%}",
+                help="Calibrated on the test split: 2.1% means about 2 of 100 "
+                "transactions this risky really were fraud.",
                 border=True,
-                width=200,
             )
-            st.metric(
-                "Latency",
-                f"{res.get('latency_ms', 0)} ms",
-                border=True,
-                width=170,
-            )
+        score_col.metric(
+            "Risk score",
+            f"{prob:.2%}",
+            help="Raw model score. The decision threshold is applied to this number.",
+            border=True,
+        )
+        latency_col.metric(
+            "Latency",
+            f"{res.get('latency_ms', 0)} ms",
+            border=True,
+        )
 
         with st.expander("Request sent & raw response"):
             st.json({"request": payload_sent, "response": res})
