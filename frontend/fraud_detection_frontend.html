@@ -6,22 +6,22 @@
     <title>Fraud Detection System</title>
     <!-- PWA: manifest & theme -->
     <link rel="manifest" href="/manifest.json">
-    <meta name="theme-color" content="#3498db">
+    <meta name="theme-color" content="#176b45">
     <link rel="icon" href="/icons/icon.svg" sizes="192x192">
     <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
     <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
     <style>
         :root {
-            --primary-color: #2c3e50;
-            --secondary-color: #3498db;
-            --success-color: #27ae60;
-            --danger-color: #e74c3c;
-            --warning-color: #f39c12;
-            --info-color: #17a2b8;
-            --light-bg: #f8f9fa;
-            --dark-text: #2c3e50;
-            --border-radius: 10px;
-            --box-shadow: 0 5px 15px rgba(0, 0, 0, 0.1);
+            --primary-color: #124c36;
+            --secondary-color: #176b45;
+            --success-color: #25835a;
+            --danger-color: #b85c58;
+            --warning-color: #c08a2b;
+            --info-color: #4a8a70;
+            --light-bg: #f4f8f5;
+            --dark-text: #18352a;
+            --border-radius: 12px;
+            --box-shadow: 0 4px 18px rgba(18, 76, 54, 0.07);
             --transition: all 0.3s ease;
         }
 
@@ -33,7 +33,7 @@
         }
 
         body {
-            background-color: #f5f7fa;
+            background-color: #f6f9f7;
             color: var(--dark-text);
             line-height: 1.6;
         }
@@ -47,7 +47,8 @@
         /* Header Styles */
         header {
             background-color: white;
-            box-shadow: 0 2px 10px rgba(0, 0, 0, 0.1);
+            box-shadow: 0 1px 8px rgba(18, 76, 54, 0.08);
+            border-bottom: 1px solid #e1ebe4;
             position: sticky;
             top: 0;
             z-index: 1000;
@@ -173,8 +174,8 @@
         }
 
         .card:hover {
-            transform: translateY(-5px);
-            box-shadow: 0 10px 20px rgba(0, 0, 0, 0.15);
+            transform: translateY(-2px);
+            box-shadow: 0 8px 24px rgba(18, 76, 54, 0.10);
         }
 
         .card.fraud {
@@ -298,7 +299,7 @@
             outline: none;
             border-color: var(--secondary-color);
             background-color: white;
-            box-shadow: 0 0 0 3px rgba(52, 152, 219, 0.2);
+            box-shadow: 0 0 0 3px rgba(37, 131, 90, 0.14);
         }
 
         .form-note {
@@ -327,8 +328,7 @@
         }
 
         .btn-primary:hover {
-            background-color: #2980b9;
-            transform: translateY(-2px);
+            background-color: #124c36;
         }
 
         .btn-success {
@@ -337,7 +337,7 @@
         }
 
         .btn-success:hover {
-            background-color: #219653;
+            background-color: #176b45;
         }
 
         .btn-danger {
@@ -346,7 +346,7 @@
         }
 
         .btn-danger:hover {
-            background-color: #c0392b;
+            background-color: #984946;
         }
 
         .btn-block {
@@ -388,13 +388,26 @@
         }
 
         .badge-fraud {
-            background-color: rgba(231, 76, 60, 0.1);
+            background-color: rgba(184, 92, 88, 0.1);
             color: var(--danger-color);
             border: 2px solid var(--danger-color);
         }
 
-        .badge-safe {
-            background-color: rgba(39, 174, 96, 0.1);
+        .badge-review {
+            background-color: rgba(214, 162, 58, 0.12);
+            color: #8a641c;
+            border: 2px solid #d6a23a;
+        }
+
+        .badge-block {
+            background-color: rgba(184, 92, 88, 0.1);
+            color: #984946;
+            border: 2px solid #b85c58;
+        }
+
+        .badge-safe,
+        .badge-allow {
+            background-color: rgba(37, 131, 90, 0.1);
             color: var(--success-color);
             border: 2px solid var(--success-color);
         }
@@ -407,7 +420,7 @@
         }
 
         .detail-box {
-            background-color: #f8f9fa;
+            background-color: #f4f8f5;
             padding: 20px;
             border-radius: var(--border-radius);
             border-left: 4px solid var(--secondary-color);
@@ -437,7 +450,7 @@
 
         .probability-bar {
             height: 25px;
-            background-color: #ecf0f1;
+            background-color: #e7eee9;
             border-radius: 12px;
             overflow: hidden;
             margin-bottom: 15px;
@@ -450,11 +463,11 @@
         }
 
         .fraud-probability {
-            background: linear-gradient(90deg, #e74c3c, #c0392b);
+            background: linear-gradient(90deg, #c87570, #a94f4b);
         }
 
         .safe-probability {
-            background: linear-gradient(90deg, #27ae60, #219653);
+            background: linear-gradient(90deg, #49a078, #176b45);
         }
 
         .probability-text {
@@ -602,15 +615,15 @@
         }
 
         .status-fraud {
-            background-color: rgba(231, 76, 60, 0.1);
+            background-color: rgba(184, 92, 88, 0.1);
             color: var(--danger-color);
-            border: 1px solid rgba(231, 76, 60, 0.3);
+            border: 1px solid rgba(184, 92, 88, 0.3);
         }
 
         .status-safe {
-            background-color: rgba(39, 174, 96, 0.1);
+            background-color: rgba(37, 131, 90, 0.1);
             color: var(--success-color);
-            border: 1px solid rgba(39, 174, 96, 0.3);
+            border: 1px solid rgba(37, 131, 90, 0.3);
         }
 
         /* Feature Importance */
@@ -815,8 +828,8 @@
                     <i class="fas fa-shield-alt"></i>
                 </div>
                 <div class="logo-text">
-                    <h1>Fraud Detection AI</h1>
-                    <p>Real-time Transaction Monitoring System</p>
+                    <h1>Fraud detection</h1>
+                    <p>Transaction risk monitoring</p>
                 </div>
             </div>
             
@@ -840,7 +853,7 @@
                 <!-- Backend URL control: paste your ngrok backend HTTPS URL here and click Set -->
                 <div style="display:flex; align-items:center; gap:8px; margin-right:12px;">
                     <input id="backendUrlInput" class="form-control" placeholder="Backend URL (https://...)" style="width:320px; padding:8px 12px; font-size:0.9rem;" />
-                    <button id="setBackendUrlBtn" class="btn" style="background:#444; color:white; padding:8px 12px; border-radius:8px;">Set</button>
+                    <button id="setBackendUrlBtn" class="btn" style="background:#176b45; color:white; padding:8px 12px; border-radius:8px;">Set</button>
                 </div>
                 <button class="logout-btn" id="logoutBtn"><i class="fas fa-sign-out-alt"></i> Logout</button>
             </div>
@@ -858,14 +871,14 @@
                         <div class="card-header">
                             <div>
                                 <div class="card-value" id="totalFraud">0</div>
-                                <div class="card-label">Fraudulent Transactions</div>
+                                <div class="card-label">Flagged transactions</div>
                             </div>
                             <div class="card-icon">
                                 <i class="fas fa-exclamation-triangle"></i>
                             </div>
                         </div>
                         <div class="card-trend" style="color: var(--danger-color); font-weight: 600;">
-                            <i class="fas fa-arrow-up"></i> 12% from last month
+                            <i class="fas fa-circle-exclamation"></i> Review + block
                         </div>
                     </div>
                     
@@ -873,14 +886,14 @@
                         <div class="card-header">
                             <div>
                                 <div class="card-value" id="totalSafe">0</div>
-                                <div class="card-label">Legitimate Transactions</div>
+                                <div class="card-label">Allowed transactions</div>
                             </div>
                             <div class="card-icon">
                                 <i class="fas fa-check-circle"></i>
                             </div>
                         </div>
                         <div class="card-trend" style="color: var(--success-color); font-weight: 600;">
-                            <i class="fas fa-arrow-up"></i> 8% from last month
+                            <i class="fas fa-circle-check"></i> Cleared by model
                         </div>
                     </div>
                     
@@ -895,7 +908,7 @@
                             </div>
                         </div>
                         <div class="card-trend" style="color: var(--warning-color); font-weight: 600;">
-                            <i class="fas fa-arrow-up"></i> 15% from last month
+                            <i class="fas fa-chart-simple"></i> Since server started
                         </div>
                     </div>
                     
@@ -910,19 +923,19 @@
                             </div>
                         </div>
                         <div class="card-trend" style="color: var(--info-color); font-weight: 600;">
-                            <i class="fas fa-arrow-up"></i> 3% improvement
+                            <i class="fas fa-chart-line"></i> Test-set AUC-ROC
                         </div>
                     </div>
                 </div>
                 
                 <!-- Charts Section -->
                 <div class="section-header">
-                    <h2 class="section-title"><i class="fas fa-chart-line"></i> Fraud Analytics Overview</h2>
+                    <h2 class="section-title"><i class="fas fa-chart-line"></i> Decision overview</h2>
                 </div>
                 
                 <div class="charts-container">
                     <div class="chart-card">
-                        <h3 class="chart-title"><i class="fas fa-chart-pie"></i> Fraud Distribution</h3>
+                        <h3 class="chart-title"><i class="fas fa-chart-pie"></i> Transaction decisions</h3>
                         <div class="chart-wrapper">
                             <canvas id="fraudDistributionChart"></canvas>
                         </div>
@@ -969,7 +982,7 @@
         <div id="predict-page" class="page">
             <div class="section-header">
                 <h2 class="section-title"><i class="fas fa-search"></i> Fraud Detection Prediction</h2>
-                <div class="model-info" style="background-color: #e8f4fc; padding: 10px 20px; border-radius: var(--border-radius);">
+                <div class="model-info" style="background-color: #eaf4ed; padding: 10px 20px; border-radius: var(--border-radius);">
                     <span style="font-weight: 600; color: var(--secondary-color);">
                         <i class="fas fa-robot"></i> Model: Ensemble (Random Forest + XGBoost)
                     </span>
@@ -1152,7 +1165,7 @@
         <div id="features-page" class="page">
             <div class="section-header">
                 <h2 class="section-title"><i class="fas fa-chart-bar"></i> Feature Importance Analysis</h2>
-                <div class="model-info" style="background-color: #e8f4fc; padding: 10px 20px; border-radius: var(--border-radius);">
+                <div class="model-info" style="background-color: #eaf4ed; padding: 10px 20px; border-radius: var(--border-radius);">
                     <span style="font-weight: 600; color: var(--secondary-color);">
                         <i class="fas fa-project-diagram"></i> Based on Random Forest Feature Importance
                     </span>
@@ -1440,7 +1453,11 @@
             const counts = serverCounters || { ALLOW: 0, REVIEW: 0, BLOCK: 0 };
 
             if (fraudDistributionChart) {
-                fraudDistributionChart.data.datasets[0].data = [counts.ALLOW, counts.REVIEW + counts.BLOCK];
+                fraudDistributionChart.data.datasets[0].data = [
+                    counts.ALLOW,
+                    counts.REVIEW,
+                    counts.BLOCK
+                ];
                 fraudDistributionChart.update();
             }
 
@@ -1488,18 +1505,21 @@
             fraudDistributionChart = new Chart(fraudDistributionCtx, {
                 type: 'doughnut',
                 data: {
-                    labels: ['Legitimate', 'Fraudulent'],
+                    labels: ['ALLOW', 'REVIEW', 'BLOCK'],
                     datasets: [{
-                        data: [92, 8],
+                        data: [0, 0, 0],
                         backgroundColor: [
-                            'rgba(39, 174, 96, 0.8)',
-                            'rgba(231, 76, 60, 0.8)'
+                            'rgba(37, 131, 90, 0.92)',
+                            'rgba(214, 162, 58, 0.92)',
+                            'rgba(184, 92, 88, 0.92)'
                         ],
                         borderColor: [
-                            'rgba(39, 174, 96, 1)',
-                            'rgba(231, 76, 60, 1)'
+                            '#ffffff',
+                            '#ffffff',
+                            '#ffffff'
                         ],
-                        borderWidth: 2
+                        borderWidth: 3,
+                        hoverOffset: 5
                     }]
                 },
                 options: {
@@ -1507,12 +1527,16 @@
                     maintainAspectRatio: false,
                     plugins: {
                         legend: {
-                            position: 'bottom'
+                            position: 'bottom',
+                            labels: { usePointStyle: true, boxWidth: 8, padding: 18 }
                         },
                         tooltip: {
                             callbacks: {
                                 label: function(context) {
-                                    return `${context.label}: ${context.raw}%`;
+                                    const values = context.dataset.data;
+                                    const total = values.reduce((sum, value) => sum + value, 0);
+                                    const share = total ? Math.round(context.raw / total * 100) : 0;
+                                    return `${context.label}: ${context.raw} (${share}%)`;
                                 }
                             }
                         }
@@ -1525,20 +1549,20 @@
             locationFraudChart = new Chart(locationFraudCtx, {
                 type: 'bar',
                 data: {
-                    labels: ['New York', 'Dallas', 'Phoenix', 'San Antonio', 'Philadelphia', 'Utah', 'Maryland'],
+                    labels: [],
                     datasets: [
                         {
                             label: 'Fraudulent',
-                            data: [45, 38, 32, 28, 24, 15, 12],
-                            backgroundColor: 'rgba(231, 76, 60, 0.8)',
-                            borderColor: 'rgba(231, 76, 60, 1)',
+                            data: [],
+                            backgroundColor: 'rgba(184, 92, 88, 0.8)',
+                            borderColor: 'rgba(184, 92, 88, 1)',
                             borderWidth: 1
                         },
                         {
                             label: 'Legitimate',
-                            data: [455, 412, 398, 322, 376, 285, 288],
-                            backgroundColor: 'rgba(39, 174, 96, 0.8)',
-                            borderColor: 'rgba(39, 174, 96, 1)',
+                            data: [],
+                            backgroundColor: 'rgba(37, 131, 90, 0.8)',
+                            borderColor: 'rgba(37, 131, 90, 1)',
                             borderWidth: 1
                         }
                     ]
@@ -1602,8 +1626,8 @@
                     datasets: [{
                         label: 'Share of contribution',
                         data: factors.map(item => +(item.share * 100).toFixed(1)),
-                        backgroundColor: 'rgba(52, 152, 219, 0.8)',
-                        borderColor: 'rgba(52, 152, 219, 1)',
+                        backgroundColor: 'rgba(37, 131, 90, 0.78)',
+                        borderColor: 'rgba(37, 131, 90, 1)',
                         borderWidth: 1
                     }]
                 },
@@ -1876,6 +1900,9 @@
 
         return {
             prediction: isFraud ? 'fraud' : 'safe',
+            decision: ['ALLOW', 'REVIEW', 'BLOCK'].includes(data.decision)
+                ? data.decision
+                : (isFraud ? 'BLOCK' : 'ALLOW'),
             probability: Math.max(0, Math.min(1, probability)),
             confidence: data.confidence ?? Math.round(probability * 100)
         };
@@ -1891,8 +1918,8 @@
             const norm = normalizePredictionResponse(data);
 
             // Update prediction badge
-            predictionBadge.textContent = norm.prediction === 'fraud' ? 'FRAUD' : 'SAFE';
-            predictionBadge.className = `prediction-badge ${norm.prediction === 'fraud' ? 'badge-fraud' : 'badge-safe'}`;
+            predictionBadge.textContent = norm.decision;
+            predictionBadge.className = `prediction-badge badge-${norm.decision.toLowerCase()}`;
 
             // Update probability bar: use percentage
             const pct = Math.round(norm.probability * 100);
