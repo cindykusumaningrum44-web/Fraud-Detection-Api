@@ -1,0 +1,55 @@
+{
+  "version": "2026-12-28",
+  "registered_at": "2026-12-28T07:07:46+00:00",
+  "git_sha": "0c7be6baf8ea248db9a34b52e6b42b66ddcbeb85",
+  "source_dir": "models",
+  "metrics": {
+    "auc_roc": 0.977,
+    "pr_auc": 0.4134,
+    "pr_auc_baseline": 0.0039,
+    "brier_raw": 0.036276,
+    "brier_calibrated": 0.002869
+  },
+  "thresholds": {
+    "review": 0.4,
+    "block": 0.95,
+    "chosen_on": "validation (newest 15% of fraudTrain)",
+    "basis": "review = cost minimum; block = lowest threshold with precision >= 90%",
+    "review_cost_usd": 1.56,
+    "mean_fraud_amount_usd": 533.19
+  },
+  "decisions": {
+    "review_threshold": 0.4,
+    "block_threshold": 0.95,
+    "block": {
+      "rows": 539,
+      "fraud": 372
+    },
+    "review": {
+      "rows": 25126,
+      "fraud": 1635
+    },
+    "allow": {
+      "rows": 530054,
+      "fraud": 138
+    }
+  },
+  "artefacts": {
+    "ensemble.joblib": {
+      "sha256": "d110826be7956ce6579719d055892c121736f7ff59241c2d6eb5e4eca14447ba",
+      "bytes": 33544447
+    },
+    "preprocessor.joblib": {
+      "sha256": "35e4a71b6ef25c5ff9d027b92fd8cd069429759f5d2b7a2e473996e8ab926d42",
+      "bytes": 74785
+    },
+    "calibrator.joblib": {
+      "sha256": "d8191f2e65209a648ca77f5d4fe3fbfefa15e1a367773218a0a7d1a189271ee5",
+      "bytes": 2079
+    },
+    "thresholds.json": {
+      "sha256": "177f115f74e12b55608a2a526a536503d75102e83898d5fb89fd71431f42278c",
+      "bytes": 245
+    }
+  }
+}

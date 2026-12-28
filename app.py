@@ -1,8 +1,10 @@
 import sys
 import os
 import json
+import sqlite3
 import time
 import logging
+import uuid
 
 from flask import Flask, request, jsonify, send_from_directory
 
@@ -45,9 +47,40 @@ observability.setup_logging()
 
 
 # ======================
+# FEEDBACK STORE
+# ======================
+# Real labels arrive after the fact. POST /feedback writes them here so precision
+# and recall can be measured on live traffic instead of only on fraudTest.csv.
+# data/ is gitignored and not part of the image, so mount a volume in production.
+FEEDBACK_DB = os.path.join(BASE_DIR, "data", "feedback.db")
+
+
+def feedback_conn() -> sqlite3.Connection:
+    os.makedirs(os.path.dirname(FEEDBACK_DB), exist_ok=True)
+    conn = sqlite3.connect(FEEDBACK_DB)
+    conn.execute(
+        """CREATE TABLE IF NOT EXISTS feedback (
+            prediction_id TEXT PRIMARY KEY,
+            actual_is_fraud INTEGER NOT NULL,
+            source TEXT,
+            received_at REAL
+        )"""
+    )
+    return conn
+
+
+# ======================
 # SECURITY CONFIG
 # ======================
 API_KEY = os.getenv("FRAUD_API_KEY")
+ENV = os.getenv("FRAUD_ENV", "development").lower()
+
+# In production a key is mandatory: the API refuses to start without one, so an
+# open /predict cannot be deployed by accident.
+if ENV == "production" and not API_KEY:
+    raise SystemExit(
+        "FRAUD_API_KEY is required when FRAUD_ENV=production; refusing to start"
+    )
 MAX_REQUEST_SIZE = int(os.getenv("FRAUD_MAX_REQUEST_SIZE", "10000"))  # 10 KB
 
 # 30 requests per 60 seconds per IP. Raise it (or set it to 0 to turn it off)
@@ -106,6 +139,19 @@ def check_api_key():
 # the Streamlit direct mode, which does not go through HTTP.
 predictor = FraudPredictor.from_default_paths()
 model = predictor.model
+
+# Optional second model that only scores and logs. The decision stays with the live
+# model, so a candidate can be compared on real traffic without touching customers.
+SHADOW_PREDICTOR = None
+SHADOW_MODEL_PATH = os.getenv("FRAUD_SHADOW_MODEL")
+if SHADOW_MODEL_PATH:
+    try:
+        SHADOW_PREDICTOR = FraudPredictor(model_path=SHADOW_MODEL_PATH)
+        observability.log_event("shadow_model_loaded", path=SHADOW_MODEL_PATH)
+    except Exception as e:  # never let a shadow model break the live API
+        observability.log_event("shadow_model_failed", path=SHADOW_MODEL_PATH, error=str(e))
+
+MODEL_VERSION = os.getenv("FRAUD_MODEL_VERSION", "unversioned")
 
 
 # ======================
@@ -202,8 +248,16 @@ def predict():
         }), 500
 
     observability.record_decision(result["decision"], result["latency_ms"])
+
+    prediction_id = uuid.uuid4().hex
+    result["prediction_id"] = prediction_id
+
+    # One log line per decision, with the model version and threshold that produced
+    # it, so a BLOCK can always be traced back to the artefact that caused it.
     observability.log_event(
         "fraud_decision",
+        prediction_id=prediction_id,
+        model_version=MODEL_VERSION,
         fraud_probability=result["fraud_probability"],
         decision=result["decision"],
         threshold=THRESHOLD,
@@ -213,7 +267,50 @@ def predict():
         took_ms=round((time.time() - start_time) * 1000, 2),
     )
 
+    if result["decision"] == "BLOCK":
+        observability.log_event(
+            "audit_block",
+            prediction_id=prediction_id,
+            model_version=MODEL_VERSION,
+            threshold=THRESHOLD,
+            fraud_probability=result["fraud_probability"],
+        )
+
+    if SHADOW_PREDICTOR is not None:
+        try:
+            shadow = SHADOW_PREDICTOR.predict(data)
+            observability.log_event(
+                "shadow_decision",
+                prediction_id=prediction_id,
+                shadow_decision=shadow["decision"],
+                shadow_probability=shadow["fraud_probability"],
+                live_decision=result["decision"],
+            )
+        except Exception as e:
+            observability.log_event("shadow_error", error=str(e))
+
     return jsonify(result)
+
+
+@app.route("/feedback", methods=["POST"])
+def feedback():
+    payload = request.get_json(silent=True) or {}
+    prediction_id = payload.get("prediction_id")
+    actual = payload.get("actual_is_fraud")
+
+    if not prediction_id or actual not in (0, 1, True, False):
+        return jsonify({"error": "prediction_id and actual_is_fraud (0/1) are required"}), 422
+
+    with feedback_conn() as conn:
+        conn.execute(
+            "INSERT OR REPLACE INTO feedback VALUES (?,?,?,?)",
+            (prediction_id, int(actual), payload.get("source", "manual"), time.time()),
+        )
+
+    observability.log_event(
+        "feedback_received", prediction_id=prediction_id, actual_is_fraud=int(actual)
+    )
+    return jsonify({"status": "recorded"}), 201
 
 
 # ======================
