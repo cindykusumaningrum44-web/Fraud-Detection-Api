@@ -1,22 +1,25 @@
 [theme]
 base = "light"
-primaryColor = "#3498db"
-backgroundColor = "#f8f9fa"
-secondaryBackgroundColor = "#ffffff"
-textColor = "#2c3e50"
-borderColor = "#dfe6e9"
-linkColor = "#2980b9"
-
-# palette yang sama dengan dashboard HTML lama
-greenColor = "#27ae60"
-redColor = "#e74c3c"
-orangeColor = "#f39c12"
-blueColor = "#3498db"
-
-chartCategoricalColors = ["#27ae60", "#f39c12", "#e74c3c", "#3498db", "#2c3e50"]
+primaryColor = "#176b45"
+backgroundColor = "#ffffff"
+secondaryBackgroundColor = "#f3faf6"
+textColor = "#123b2a"
+borderColor = "#cfe8da"
+linkColor = "#176b45"
+greenColor = "#176b45"
+greenBackgroundColor = "#e5f5eb"
+greenTextColor = "#0b4f36"
+chartCategoricalColors = ["#0b4f36", "#176b45", "#2f8f62", "#49a078", "#9bd3b4"]
+baseRadius = "medium"
+buttonRadius = "medium"
+showWidgetBorder = true
+showSidebarBorder = true
+font = "sans-serif"
+headingFont = "sans-serif"
 
 [theme.sidebar]
-backgroundColor = "#2c3e50"
-secondaryBackgroundColor = "#34495e"
-textColor = "#ecf0f1"
-primaryColor = "#3498db"
+backgroundColor = "#f3faf6"
+secondaryBackgroundColor = "#e5f5eb"
+textColor = "#123b2a"
+primaryColor = "#176b45"
+borderColor = "#cfe8da"
