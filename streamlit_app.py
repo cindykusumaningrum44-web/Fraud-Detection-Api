@@ -166,11 +166,11 @@ THEME_CSS = """
 /* Palette, shadows and radii copied from frontend/fraud_detection_frontend.html so
    the Streamlit page looks like the HTML dashboard. */
 :root {
-  --primary-color:#2c3e50; --secondary-color:#3498db; --success-color:#27ae60;
-  --danger-color:#e74c3c; --warning-color:#f39c12; --info-color:#17a2b8;
-  --light-bg:#f8f9fa; --border-radius:10px; --box-shadow:0 5px 15px rgba(0,0,0,.1);
+  --primary-color:#0b4f36; --secondary-color:#176b45; --success-color:#2f8f62;
+  --danger-color:#0b4f36; --warning-color:#2f8f62; --info-color:#49a078;
+  --light-bg:#f3faf6; --border-radius:10px; --box-shadow:0 3px 12px rgba(23,107,69,.08);
 }
-.stApp { background:#f5f7fa; }
+.stApp { background:#ffffff; }
 .block-container { padding-top:1.4rem; max-width:1400px; }
 h1, h2, h3, h4 { color:var(--primary-color); }
 
@@ -214,6 +214,10 @@ div[data-testid="stMetric"] {background:var(--light-bg); border-radius:var(--bor
 .stTabs [data-baseweb="tab"] {font-weight:600}
 .stTabs [aria-selected="true"] {color:var(--secondary-color) !important}
 
+/* Keep every status surface inside the green-and-white palette. */
+div[data-testid="stAlert"] {background:#e5f5eb; border-color:#49a078; color:#0b4f36}
+div[data-testid="stAlert"] * {color:#0b4f36}
+
 /* charts and tables in white cards */
 div[data-testid="stDataFrame"], div[data-testid="stVegaLiteChart"] {
   background:#fff; border-radius:var(--border-radius); padding:15px; box-shadow:var(--box-shadow)}
@@ -221,7 +225,7 @@ div[data-testid="stDataFrame"], div[data-testid="stVegaLiteChart"] {
 """
 
 DECISIONS = ("ALLOW", "REVIEW", "BLOCK")
-DECISION_COLORS = {"ALLOW": "#27ae60", "REVIEW": "#f39c12", "BLOCK": "#e74c3c"}
+DECISION_COLORS = {"ALLOW": "#2f8f62", "REVIEW": "#49a078", "BLOCK": "#0b4f36"}
 
 
 @st.cache_data
@@ -263,22 +267,22 @@ def render_kpi_cards(counts: dict, metrics: dict) -> None:
   <div class="kpi fraud">
     <div class="ico">&#128680;</div>
     <div class="val">{fraudulent}</div>
-    <div class="lab">Fraudulent Transactions</div>
+    <div class="lab">Flagged transactions</div>
   </div>
   <div class="kpi safe">
     <div class="ico">&#9989;</div>
     <div class="val">{counts['ALLOW']}</div>
-    <div class="lab">Legitimate Transactions</div>
+    <div class="lab">Allowed transactions</div>
   </div>
   <div class="kpi total">
     <div class="ico">&#128202;</div>
     <div class="val">{total}</div>
-    <div class="lab">Total Transactions</div>
+    <div class="lab">Total transactions</div>
   </div>
   <div class="kpi auc">
     <div class="ico">&#127919;</div>
     <div class="val">{auc if auc is not None else 'n/a'}</div>
-    <div class="lab">Model AUC-ROC &middot; PR-AUC {pr_auc if pr_auc is not None else 'n/a'}</div>
+    <div class="lab">Model performance &middot; PR-AUC {pr_auc if pr_auc is not None else 'n/a'}</div>
   </div>
 </div>
 """,
@@ -328,8 +332,8 @@ st.markdown(
 <div class="old-header">
   <div class="logo-icon">&#128737;</div>
   <div>
-    <h1>Fraud Detection System</h1>
-    <p>Direct mode: Streamlit &rarr; local model. API mode: Streamlit &rarr; Flask <code>/predict</code>.</p>
+    <h1>Fraud detection</h1>
+    <p>Review a transaction using the local model or connected Flask API.</p>
   </div>
 </div>
 """,
