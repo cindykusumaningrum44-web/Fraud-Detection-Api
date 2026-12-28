@@ -17,7 +17,6 @@ data/
 *.err
 
 # Bukan bagian dari layanan API
-frontend/
 mobile/
 load_tests/
 artifacts/
