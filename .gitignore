@@ -66,5 +66,10 @@ desktop.ini
 # output of scripts/train.py, never committed: it must not replace the live model
 models/candidate/
 
+# model registry: the copied artefacts are 33 MB per version, so the copies stay
+# out of git. models/registry/index.json + <version>/manifest.json are tiny and
+# useful in review, commit those two by hand with `git add -f`.
+models/registry/
+
 # screenshots taken by the agent tooling
 .freepi/
