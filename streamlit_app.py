@@ -3,15 +3,15 @@ Streamlit dashboard for fraud detection.
 
 Two modes, pick one in the sidebar:
 
-1. DIRECT (default) - the .joblib model is loaded inside the Streamlit process.
-   No Flask, no Hugging Face. All you need:
+1. LOCAL MODEL (default) - the .joblib model is loaded inside the Streamlit
+   process. No Flask, no extra server:
        streamlit run streamlit_app.py
 
-2. API FLASK - Streamlit sends HTTP POST /predict to app.py.
+2. FLASK API - Streamlit sends HTTP POST /predict to app.py:
        python app.py                     # terminal 1
        streamlit run streamlit_app.py    # terminal 2
 
-Both use the same logic in features/inference.py, so the result is identical.
+Both go through the same logic in features/inference.py, so the result matches.
 """
 
 import json
@@ -28,13 +28,34 @@ CATEGORIES_PATH = os.path.join(BASE_DIR, "features", "categories.json")
 DEFAULT_API_URL = os.getenv("FRAUD_API_URL", "http://127.0.0.1:5001")
 TIMEOUT = 15
 
-st.set_page_config(page_title="Fraud Detection", page_icon="🛡️", layout="wide")
+MODE_LOCAL = "Local model"
+MODE_API = "Flask API"
+
+DECISIONS = ("ALLOW", "REVIEW", "BLOCK")
+DECISION_COLORS = {"ALLOW": "#25835a", "REVIEW": "#d6a23a", "BLOCK": "#b85c58"}
+DECISION_BADGE = {"ALLOW": "green", "REVIEW": "orange", "BLOCK": "red"}
+DECISION_ICON = {
+    "ALLOW": ":material/check_circle:",
+    "REVIEW": ":material/visibility:",
+    "BLOCK": ":material/block:",
+}
+DECISION_COPY = {
+    "ALLOW": "No unusual activity detected.",
+    "REVIEW": "Manual review recommended before approving.",
+    "BLOCK": "Transaction blocked.",
+}
+
+st.set_page_config(
+    page_title="Fraud detection",
+    page_icon=":material/shield:",
+    layout="wide",
+)
 
 
 # ====================== LOADERS ======================
-@st.cache_resource(show_spinner="Memuat model...")
+@st.cache_resource(show_spinner="Loading model...")
 def load_predictor():
-    """Direct mode: load the model once per Streamlit session."""
+    """Local mode: load the model once per Streamlit session."""
     from features.inference import FraudPredictor
 
     return FraudPredictor.from_default_paths()
@@ -44,6 +65,16 @@ def load_predictor():
 def load_categories():
     try:
         with open(CATEGORIES_PATH, encoding="utf-8") as f:
+            return json.load(f)
+    except Exception:
+        return {}
+
+
+@st.cache_data
+def load_model_metrics() -> dict:
+    """AUC / PR-AUC of the shipped model, from models/metrics.json."""
+    try:
+        with open(os.path.join(BASE_DIR, "models", "metrics.json"), encoding="utf-8") as f:
             return json.load(f)
     except Exception:
         return {}
@@ -75,6 +106,23 @@ def predict_direct(payload):
 
     clean = PredictRequest(**payload).model_dump()
     return predictor.predict(clean)
+
+
+def server_decision_counts(base_url: str):
+    """Totals from the Flask /metrics endpoint, or None if it is unreachable."""
+    try:
+        response = requests.get(f"{base_url}/metrics", timeout=5)
+        response.raise_for_status()
+    except Exception:
+        return None
+
+    counts = {d: 0 for d in DECISIONS}
+    for line in response.text.splitlines():
+        if line.startswith('fraud_predictions_total{decision="'):
+            decision = line.split('decision="')[1].split('"')[0]
+            if decision in counts:
+                counts[decision] = int(float(line.rsplit(" ", 1)[1]))
+    return counts
 
 
 def load_diagnostics(exc: BaseException) -> str:
@@ -115,186 +163,123 @@ def load_diagnostics(exc: BaseException) -> str:
     return "\n".join(lines)
 
 
-# ====================== SIDEBAR ======================
-st.sidebar.header("⚙️ Mode")
-mode = st.sidebar.radio(
-    "Prediction source",
-    ["Direct (local model)", "API Flask"],
-    index=0,
-    help="Direct = no Flask, no Hugging Face. API = through app.py.",
-)
-
-api_url = DEFAULT_API_URL
-api_ok = True
-if mode == "API Flask":
-    api_url = st.sidebar.text_input("Base URL Flask", value=DEFAULT_API_URL).rstrip("/")
-    api_ok, info = api_health(api_url)
-    if api_ok:
-        st.sidebar.success("API online")
-        st.sidebar.json(info)
-    else:
-        st.sidebar.error("API is unreachable")
-        st.sidebar.caption(str(info))
-        st.sidebar.info(
-            "**API Flask** mode needs `app.py` running separately " +
-            "(port 5001). That server is not deployed to Streamlit " +
-            "Cloud, so use **Direct (local model)** there.\n\n" +
-            "For API mode, run this in a terminal: `python app.py`"
-        )
-else:
-    try:
-        p = load_predictor()
-        st.sidebar.success("Local model ready")
-        from features.inference import HIGH_RISK
-
-        st.sidebar.caption(
-            f"threshold REVIEW ≥ {p.threshold:.2f} · "
-            f"BLOCK ≥ {HIGH_RISK:.2f} · explainer: {'active' if p.explainer else 'inactive'}"
-        )
-    except Exception as e:
-        st.sidebar.error(f"Model failed to load: {type(e).__name__}: {e}")
-        with st.sidebar.expander("🔧 Environment diagnostics"):
-            st.code(load_diagnostics(e), language="text")
+MODEL_METRICS = load_model_metrics()
+CATS = load_categories()
 
 if "history" not in st.session_state:
     st.session_state.history = []
 
 
-# ====================== DASHBOARD ======================
-THEME_CSS = """
-<style>
-/* Palette, shadows and radii copied from frontend/fraud_detection_frontend.html so
-   the Streamlit page looks like the HTML dashboard. */
-:root {
-  --primary-color:#0b4f36; --secondary-color:#176b45; --success-color:#2f8f62;
-  --danger-color:#0b4f36; --warning-color:#2f8f62; --info-color:#49a078;
-  --light-bg:#f3faf6; --border-radius:10px; --box-shadow:0 3px 12px rgba(23,107,69,.08);
-}
-.stApp { background:#ffffff; }
-.block-container { padding-top:1.4rem; max-width:1400px; }
-h1, h2, h3, h4 { color:var(--primary-color); }
+# ====================== SIDEBAR ======================
+with st.sidebar:
+    st.markdown("##### Prediction source")
+    mode = st.segmented_control(
+        "Prediction source",
+        [MODE_LOCAL, MODE_API],
+        default=MODE_LOCAL,
+        label_visibility="collapsed",
+    ) or MODE_LOCAL
 
-/* white header bar with the round logo */
-.old-header {display:flex; align-items:center; gap:15px; background:#fff;
-  border-radius:var(--border-radius); box-shadow:0 2px 10px rgba(0,0,0,.1);
-  padding:15px 25px; margin-bottom:18px}
-.old-header .logo-icon {background:var(--primary-color); color:#fff; width:50px; height:50px;
-  border-radius:50%; display:flex; align-items:center; justify-content:center; font-size:1.5rem}
-.old-header h1 {font-size:1.8rem; margin:0; padding:0; color:var(--primary-color)}
-.old-header p {font-size:.9rem; color:#666; margin:0}
+    api_url = DEFAULT_API_URL
+    api_ok = True
 
-/* dashboard cards: white, coloured top border, round icon */
-.kpi-row {display:flex; gap:20px; flex-wrap:wrap; margin:10px 0 25px}
-.kpi {flex:1 1 200px; background:#fff; border-radius:var(--border-radius); padding:25px;
-  box-shadow:var(--box-shadow); border-top:4px solid transparent; transition:all .3s ease}
-.kpi:hover {transform:translateY(-3px)}
-.kpi .ico {width:60px; height:60px; border-radius:50%; display:flex; align-items:center;
-  justify-content:center; font-size:1.8rem; color:#fff; margin-bottom:20px}
-.kpi .val {font-size:2.5rem; font-weight:700; margin-bottom:5px; color:var(--primary-color)}
-.kpi .lab {color:#666; font-size:1rem}
-.kpi.fraud {border-top-color:var(--danger-color)}  .kpi.fraud .ico {background:var(--danger-color)}
-.kpi.safe  {border-top-color:var(--success-color)} .kpi.safe .ico  {background:var(--success-color)}
-.kpi.total {border-top-color:var(--warning-color)} .kpi.total .ico {background:var(--warning-color)}
-.kpi.auc   {border-top-color:var(--info-color)}    .kpi.auc .ico   {background:var(--info-color)}
+    if mode == MODE_API:
+        api_url = st.text_input("Flask base URL", value=DEFAULT_API_URL).rstrip("/")
+        api_ok, info = api_health(api_url)
+        if api_ok:
+            st.badge("API online", icon=":material/cloud_done:", color="green")
+            with st.expander("Server health"):
+                st.json(info)
+        else:
+            st.badge("API unreachable", icon=":material/cloud_off:", color="red")
+            st.caption(str(info))
+            st.caption(
+                "Flask mode needs `python app.py` running on port 5001. That server "
+                "is not part of the Streamlit Cloud deployment, so use the local "
+                "model there."
+            )
+    else:
+        try:
+            p = load_predictor()
+            from features.inference import HIGH_RISK
 
-/* the form sits in a white card, like .prediction-form-container */
-div[data-testid="stForm"] {background:#fff; border-radius:var(--border-radius);
-  padding:30px; box-shadow:var(--box-shadow); border:none}
+            st.badge("Model ready", icon=":material/memory:", color="green")
+            with st.container(horizontal=True, gap="small"):
+                st.caption(f"Review from {p.threshold:.2f}")
+                st.caption(f"Block from {HIGH_RISK:.2f}")
+                st.caption("Explainer active" if p.explainer else "Explainer off")
+        except Exception as e:
+            st.badge("Model failed to load", icon=":material/error:", color="red")
+            st.caption(f"{type(e).__name__}: {e}")
+            with st.expander("Environment diagnostics"):
+                st.code(load_diagnostics(e), language="text")
 
-/* buttons: .btn metrics */
-.stButton > button, .stFormSubmitButton > button {border-radius:var(--border-radius);
-  font-weight:600; padding:14px 30px; border:none}
-
-/* metrics become .detail-box */
-div[data-testid="stMetric"] {background:var(--light-bg); border-radius:var(--border-radius);
-  border-left:4px solid var(--secondary-color); padding:20px 24px}
-
-/* tabs */
-.stTabs [data-baseweb="tab-list"] {gap:8px; border-bottom:2px solid #f0f0f0}
-.stTabs [data-baseweb="tab"] {font-weight:600}
-.stTabs [aria-selected="true"] {color:var(--secondary-color) !important}
-
-/* Keep every status surface inside the green-and-white palette. */
-div[data-testid="stAlert"] {background:#e5f5eb; border-color:#49a078; color:#0b4f36}
-div[data-testid="stAlert"] * {color:#0b4f36}
-
-/* charts and tables in white cards */
-div[data-testid="stDataFrame"], div[data-testid="stVegaLiteChart"] {
-  background:#fff; border-radius:var(--border-radius); padding:15px; box-shadow:var(--box-shadow)}
-</style>
-"""
-
-DECISIONS = ("ALLOW", "REVIEW", "BLOCK")
-DECISION_COLORS = {"ALLOW": "#2f8f62", "REVIEW": "#49a078", "BLOCK": "#0b4f36"}
+    auc = MODEL_METRICS.get("auc_roc")
+    pr_auc = MODEL_METRICS.get("pr_auc")
+    if auc is not None or pr_auc is not None:
+        st.space("small")
+        st.markdown("##### Model at a glance")
+        if auc is not None:
+            st.metric("AUC-ROC", f"{auc:.4f}", border=True)
+        if pr_auc is not None:
+            baseline = MODEL_METRICS.get("pr_auc_baseline")
+            st.metric(
+                "PR-AUC",
+                f"{pr_auc:.4f}",
+                f"+{pr_auc - baseline:.2f} over baseline" if isinstance(baseline, (int, float)) else None,
+                border=True,
+            )
+        st.caption("Measured on the held-out test split (`models/metrics.json`).")
 
 
-@st.cache_data
-def load_model_metrics() -> dict:
-    """AUC / PR-AUC of the shipped model, from models/metrics.json."""
-    try:
-        with open(os.path.join(BASE_DIR, "models", "metrics.json"), encoding="utf-8") as f:
-            return json.load(f)
-    except Exception:
-        return {}
+# ====================== RESULT PANEL ======================
+def render_result(res: dict, payload_sent: dict) -> None:
+    prob = float(res.get("fraud_probability", 0.0))
+    calib = res.get("calibrated_probability")
+    decision = res.get("decision", "-")
+
+    with st.container(border=True):
+        st.badge(
+            decision,
+            icon=DECISION_ICON.get(decision),
+            color=DECISION_BADGE.get(decision, "gray"),
+        )
+        st.write(DECISION_COPY.get(decision, "Prediction completed."))
+        st.progress(min(max(prob, 0.0), 1.0))
+
+        with st.container(horizontal=True, gap="medium"):
+            if calib is not None:
+                st.metric(
+                    "Fraud probability",
+                    f"{float(calib):.2%}",
+                    help="Calibrated on the test split: 2.1% means about 2 of 100 "
+                    "transactions this risky really were fraud.",
+                    border=True,
+                    width=200,
+                )
+            st.metric(
+                "Risk score",
+                f"{prob:.2%}",
+                help="Raw model score. The decision threshold is applied to this number.",
+                border=True,
+                width=200,
+            )
+            st.metric(
+                "Latency",
+                f"{res.get('latency_ms', 0)} ms",
+                border=True,
+                width=170,
+            )
+
+        with st.expander("Request sent & raw response"):
+            st.json({"request": payload_sent, "response": res})
 
 
-def server_decision_counts(base_url: str):
-    """Totals from the Flask /metrics endpoint, or None if it is unreachable."""
-    try:
-        response = requests.get(f"{base_url}/metrics", timeout=5)
-        response.raise_for_status()
-    except Exception:
-        return None
-
-    counts = {d: 0 for d in DECISIONS}
-    for line in response.text.splitlines():
-        if line.startswith('fraud_predictions_total{decision="'):
-            decision = line.split('decision="')[1].split('"')[0]
-            if decision in counts:
-                counts[decision] = int(float(line.rsplit(" ", 1)[1]))
-    return counts
-
-
-def render_kpi_cards(counts: dict, metrics: dict) -> None:
-    fraudulent = counts["REVIEW"] + counts["BLOCK"]
-    total = sum(counts.values())
-    auc = metrics.get("auc_roc")
-    pr_auc = metrics.get("pr_auc")
-
-    st.markdown(
-        f"""
-<div class="kpi-row">
-  <div class="kpi fraud">
-    <div class="ico">&#128680;</div>
-    <div class="val">{fraudulent}</div>
-    <div class="lab">Flagged transactions</div>
-  </div>
-  <div class="kpi safe">
-    <div class="ico">&#9989;</div>
-    <div class="val">{counts['ALLOW']}</div>
-    <div class="lab">Allowed transactions</div>
-  </div>
-  <div class="kpi total">
-    <div class="ico">&#128202;</div>
-    <div class="val">{total}</div>
-    <div class="lab">Total transactions</div>
-  </div>
-  <div class="kpi auc">
-    <div class="ico">&#127919;</div>
-    <div class="val">{auc if auc is not None else 'n/a'}</div>
-    <div class="lab">Model performance &middot; PR-AUC {pr_auc if pr_auc is not None else 'n/a'}</div>
-  </div>
-</div>
-""",
-        unsafe_allow_html=True,
-    )
-
-
-def decision_donut(counts: dict) -> alt.Chart:
+def render_decision_mix(counts: dict) -> None:
     frame = pd.DataFrame({"decision": list(DECISIONS), "count": [counts[d] for d in DECISIONS]})
-    return (
+    chart = (
         alt.Chart(frame)
-        .mark_arc(innerRadius=62, outerRadius=104)
+        .mark_arc(innerRadius=74, outerRadius=110, cornerRadius=3, padAngle=0.025)
         .encode(
             theta=alt.Theta("count:Q"),
             color=alt.Color(
@@ -303,19 +288,43 @@ def decision_donut(counts: dict) -> alt.Chart:
                     domain=list(DECISIONS),
                     range=[DECISION_COLORS[d] for d in DECISIONS],
                 ),
-                legend=alt.Legend(title=None),
+                legend=alt.Legend(title=None, orient="bottom", direction="horizontal"),
             ),
             tooltip=["decision", "count"],
         )
-        .properties(height=230)
+        .properties(height=240)
+    )
+    st.altair_chart(
+        chart,
+        width="stretch",
+        alt="Transaction decisions split into allow, review, and block",
     )
 
 
-MODEL_METRICS = load_model_metrics()
+def render_kpi_row(counts: dict) -> None:
+    flagged = counts["REVIEW"] + counts["BLOCK"]
+    total = sum(counts.values())
+    auc = MODEL_METRICS.get("auc_roc")
+
+    with st.container(horizontal=True, gap="medium"):
+        st.metric("Flagged", flagged, help="Review and block decisions this session", border=True, width=210)
+        st.metric("Allowed", counts["ALLOW"], help="Transactions cleared this session", border=True, width=210)
+        st.metric("Analyzed", total, help="Predictions run in this session", border=True, width=210)
+        st.metric(
+            "Model AUC-ROC",
+            f"{auc:.4f}" if isinstance(auc, (int, float)) else "n/a",
+            help="Held-out test split, from models/metrics.json",
+            border=True,
+            width=210,
+        )
 
 
-# ====================== FORM ======================
-CATS = load_categories()
+# ====================== PAGE ======================
+st.title("Fraud detection", icon=":material/shield:")
+st.caption(
+    "Score a single transaction with the local model or a connected Flask API. "
+    "Thresholds come from the validation split, not from guesses."
+)
 
 
 def cat_select(label, field, default_index=0, help=None, empty_label="(empty)"):
@@ -325,130 +334,118 @@ def cat_select(label, field, default_index=0, help=None, empty_label="(empty)"):
     return None if value == empty_label else value
 
 
-st.markdown(THEME_CSS, unsafe_allow_html=True)
+form_col, result_col = st.columns([1.2, 1], gap="large")
 
-st.markdown(
-    """
-<div class="old-header">
-  <div class="logo-icon">&#128737;</div>
-  <div>
-    <h1>Fraud detection</h1>
-    <p>Review a transaction using the local model or connected Flask API.</p>
-  </div>
-</div>
-""",
-    unsafe_allow_html=True,
-)
+with form_col:
+    with st.form("predict_form", border=True):
+        st.subheader("Transaction details", anchor=False)
+        tab_trx, tab_cust, tab_merch = st.tabs(["Transaction", "Customer", "Merchant"])
 
-
-# KPI + donut dirender di bawah hasil prediksi, supaya angkanya sudah termasuk
-# prediksi yang baru saja dijalankan.
-
-with st.form("predict_form"):
-    tab_trx, tab_cust, tab_merch = st.tabs(
-        ["💳 Transaction", "👤 Customer", "🏪 Merchant"]
-    )
-
-    with tab_trx:
-        c1, c2 = st.columns(2)
-        loc_opts = ["(use numeric ID)"] + CATS.get("location", [])
-        # index=1: default to a real state instead of "(use numeric ID)", so the
-        # location feature is actually filled in. Left empty, the model loses that
-        # signal altogether.
-        loc_choice = c1.selectbox(
-            "Location",
-            loc_opts,
-            index=1 if len(loc_opts) > 1 else 0,
-            help="Pick the full state name (Alabama, New York, ...)",
-        )
-        if loc_choice == "(use numeric ID)":
-            location = c1.number_input("Location ID", min_value=0, value=1, step=1)
-        else:
-            location = loc_choice
-        amount = c2.number_input(
-            "Amount", min_value=1.0, value=250.0, step=10.0, format="%.2f"
-        )
-
-        c3, c4 = st.columns(2)
-        with c3:
-            transaction_category = cat_select(
-                "Transaction category", "transaction_category", 2
+        with tab_trx:
+            c1, c2 = st.columns(2)
+            loc_opts = ["(use numeric ID)"] + CATS.get("location", [])
+            # index=1: default to a real state instead of "(use numeric ID)", so the
+            # location feature is actually filled in. Left empty, the model loses that
+            # signal altogether.
+            loc_choice = c1.selectbox(
+                "Location",
+                loc_opts,
+                index=1 if len(loc_opts) > 1 else 0,
+                help="Pick the full state name (Alabama, New York, ...)",
             )
-        with c4:
-            use_now = st.checkbox("Use current hour and day", value=True)
-            if use_now:
-                hour_of_day = day_of_week = None
-                st.caption("hour_of_day / day_of_week come from the current time")
+            if loc_choice == "(use numeric ID)":
+                location = c1.number_input("Location ID", min_value=0, value=1, step=1)
             else:
-                hour_of_day = st.slider("Hour of day", 0, 23, 12)
-                day_of_week = st.selectbox(
-                    "Day of week",
-                    options=list(range(7)),
-                    index=0,
-                    format_func=lambda i: [
-                        "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"
-                    ][i],
+                location = loc_choice
+            amount = c2.number_input(
+                "Amount", min_value=1.0, value=250.0, step=10.0, format="%.2f"
+            )
+
+            c3, c4 = st.columns(2)
+            with c3:
+                transaction_category = cat_select(
+                    "Transaction category", "transaction_category", 2
                 )
+            with c4:
+                use_now = st.checkbox("Use current hour and day", value=True)
+                if use_now:
+                    hour_of_day = day_of_week = None
+                    st.caption("hour_of_day and day_of_week come from the current time")
+                else:
+                    hour_of_day = st.slider("Hour of day", 0, 23, 12)
+                    day_of_week = st.selectbox(
+                        "Day of week",
+                        options=list(range(7)),
+                        index=0,
+                        format_func=lambda i: [
+                            "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"
+                        ][i],
+                    )
 
-    with tab_cust:
-        c1, c2, c3 = st.columns(3)
-        age = c1.number_input("Age", min_value=0, max_value=120, value=40, step=1)
-        customer_gender = c2.selectbox(
-            "Gender", ["(empty)"] + CATS.get("customer_gender", []), index=0
-        )
-        customer_gender = None if customer_gender == "(empty)" else customer_gender
-        customer_job = c3.selectbox(
-            "Job", ["(empty)"] + CATS.get("customer_job", []), index=0
-        )
-        customer_job = None if customer_job == "(empty)" else customer_job
+        with tab_cust:
+            c1, c2, c3 = st.columns(3)
+            age = c1.number_input("Age", min_value=0, max_value=120, value=40, step=1)
+            customer_gender = c2.selectbox(
+                "Gender", ["(empty)"] + CATS.get("customer_gender", []), index=0
+            )
+            customer_gender = None if customer_gender == "(empty)" else customer_gender
+            customer_job = c3.selectbox(
+                "Job", ["(empty)"] + CATS.get("customer_job", []), index=0
+            )
+            customer_job = None if customer_job == "(empty)" else customer_job
 
-        c4, c5, c6 = st.columns(3)
-        customer_place_name = c4.selectbox(
-            "Place name", ["(empty)"] + CATS.get("customer_place_name", []), index=0
-        )
-        customer_place_name = (
-            None if customer_place_name == "(empty)" else customer_place_name
-        )
-        customer_zip_code = c5.selectbox(
-            "Zip code", ["(empty)"] + CATS.get("customer_zip_code", []), index=0
-        )
-        customer_zip_code = (
-            None if customer_zip_code == "(empty)" else customer_zip_code
-        )
-        customer_city_population = c6.number_input(
-            "City population", min_value=0, value=5000, step=1000
-        )
+            c4, c5, c6 = st.columns(3)
+            customer_place_name = c4.selectbox(
+                "Place name", ["(empty)"] + CATS.get("customer_place_name", []), index=0
+            )
+            customer_place_name = (
+                None if customer_place_name == "(empty)" else customer_place_name
+            )
+            customer_zip_code = c5.selectbox(
+                "Zip code", ["(empty)"] + CATS.get("customer_zip_code", []), index=0
+            )
+            customer_zip_code = (
+                None if customer_zip_code == "(empty)" else customer_zip_code
+            )
+            customer_city_population = c6.number_input(
+                "City population", min_value=0, value=5000, step=1000
+            )
 
-        c10, c11 = st.columns(2)
-        customer_lat = c10.number_input(
-            "Customer lat", value=34.05, step=0.01, format="%.4f",
-            help="0 = unknown, the distance then becomes 0",
-        )
-        customer_long = c11.number_input(
-            "Customer long", value=-118.24, step=0.01, format="%.4f"
-        )
+            c10, c11 = st.columns(2)
+            customer_lat = c10.number_input(
+                "Customer lat", value=34.05, step=0.01, format="%.4f",
+                help="0 = unknown, the distance then becomes 0",
+            )
+            customer_long = c11.number_input(
+                "Customer long", value=-118.24, step=0.01, format="%.4f"
+            )
 
-    with tab_merch:
-        c1, c2 = st.columns(2)
-        merchant_name = c1.selectbox(
-            "Merchant name", ["(empty)"] + CATS.get("merchant_name", []), index=0
-        )
-        merchant_name = None if merchant_name == "(empty)" else merchant_name
+        with tab_merch:
+            c1, c2 = st.columns(2)
+            merchant_name = c1.selectbox(
+                "Merchant name", ["(empty)"] + CATS.get("merchant_name", []), index=0
+            )
+            merchant_name = None if merchant_name == "(empty)" else merchant_name
 
-        c3, c4 = st.columns(2)
-        merchant_lat = c3.number_input(
-            "Merchant lat", value=34.06, step=0.01, format="%.4f"
-        )
-        merchant_long = c4.number_input(
-            "Merchant long", value=-118.25, step=0.01, format="%.4f"
-        )
+            c3, c4 = st.columns(2)
+            merchant_lat = c3.number_input(
+                "Merchant lat", value=34.06, step=0.01, format="%.4f"
+            )
+            merchant_long = c4.number_input(
+                "Merchant long", value=-118.25, step=0.01, format="%.4f"
+            )
 
-    submitted = st.form_submit_button("🔍 Check Transaction", width="stretch")
+        submitted = st.form_submit_button(
+            "Check transaction", width="stretch", icon=":material/search:"
+        )
 
 
 # ====================== PREDICT ======================
+payload_sent = None
+res = None
+
 if submitted:
-    payload = {
+    payload_sent = {
         "location": location,
         "amount": float(amount),
         "transaction_category": transaction_category,
@@ -467,141 +464,158 @@ if submitted:
         "merchant_long": float(merchant_long),
     }
 
-    res = None
-    if mode == "API Flask" and not api_ok:
+    if mode == MODE_API and not api_ok:
         st.error(
-            f"API Flask at `{api_url}` is unreachable, so no prediction was made. " +
-            "This mode needs `app.py` running separately, and that server is **not** " +
-            "part of the Streamlit Cloud deployment.\n\n" +
-            "Switch to **Direct (local model)** in the sidebar, or run " +
-            "`python app.py` and point the Base URL at it."
+            f"API at `{api_url}` is unreachable, so no prediction was made. "
+            "This mode needs `python app.py` running on port 5001, which is not part "
+            "of the Streamlit Cloud deployment."
         )
     else:
         try:
-            if mode == "API Flask":
-                res = predict_via_api(api_url, payload)
-            else:
-                res = predict_direct(payload)
+            res = predict_via_api(api_url, payload_sent) if mode == MODE_API else predict_direct(payload_sent)
         except Exception as e:
             st.error(f"Prediction failed: {e}")
             res = None
 
     if res:
-        prob = float(res.get("fraud_probability", 0.0))
-        decision = res.get("decision", "-")
-
-        calib = res.get("calibrated_probability")
-        if calib is None:
-            m1, m2, m3 = st.columns(3)
-            m1.metric("Risk Score", f"{prob:.2%}", help="Raw model score (0-1)")
-            m2.metric("Decision", decision)
-            m3.metric("Latency", f"{res.get('latency_ms', 0)} ms")
-        else:
-            m1, m2, m3, m4 = st.columns(4)
-            m1.metric(
-                "Estimated fraud probability",
-                f"{calib:.2%}",
-                help="Calibrated on the test split: 2.1% means about 2 of 100 "
-                "transactions this risky really were fraud.",
-            )
-            m2.metric("Risk Score", f"{prob:.2%}", help="Raw model score, this drives the decision")
-            m3.metric("Decision", decision)
-            m4.metric("Latency", f"{res.get('latency_ms', 0)} ms")
-
-        if decision == "BLOCK":
-            st.error("🚫 BLOCK — transaction declined")
-        elif decision == "REVIEW":
-            st.warning("⚠️ REVIEW — needs a manual check")
-        else:
-            st.success("✅ ALLOW — looks fine")
-
-        st.progress(min(max(prob, 0.0), 1.0))
-
-        factors = res.get("top_factors") or []
-        if factors:
-            st.subheader("🔎 Strongest factors")
-            rows = [
-                {
-                    "Feature": f["feature"],
-                    "Value": f.get("value"),
-                    "Direction": "🔺 raises risk"
-                    if f["direction"] == "increases_risk"
-                    else "🔻 lowers risk",
-                    "Share": float(f["share"]),
-                    "Contribution": float(f["contribution"]),
-                }
-                for f in factors
-            ]
-            st.dataframe(
-                rows,
-                width="stretch",
-                hide_index=True,
-                column_config={
-                    "Share": st.column_config.ProgressColumn(
-                        "Share", min_value=0.0, max_value=1.0, format="%.1f%%"
-                    ),
-                    "Contribution": st.column_config.NumberColumn(format="%.4f"),
-                },
-            )
-            st.bar_chart(
-                [{"Feature": f["feature"], "Contribution": float(f["contribution"])} for f in factors],
-                x="Feature",
-                y="Contribution",
-                horizontal=True,
-            )
-            st.caption(res.get("explanation_note", ""))
-
-        with st.expander("Request sent & raw response"):
-            st.json({"request": payload, "response": res})
-
         st.session_state.history.insert(
             0,
             {
                 "mode": mode,
                 "location": location,
                 "amount": float(amount),
-                "fraud_probability": prob,
-                "decision": decision,
+                "fraud_probability": float(res.get("fraud_probability", 0.0)),
+                "decision": res.get("decision", "-"),
                 "latency_ms": res.get("latency_ms"),
             },
         )
 
+with result_col:
+    if res:
+        render_result(res, payload_sent)
+    else:
+        with st.container(border=True):
+            st.subheader("Result", anchor=False)
+            st.caption(
+                "Fill the form and press **Check transaction**. The decision, "
+                "fraud probability, and the factors behind it appear here."
+            )
+
+factors = (res or {}).get("top_factors") or []
+if factors:
+    with st.container(border=True):
+        st.subheader("Key risk factors", anchor=False)
+        def _show_value(v):
+            # One text column: Arrow cannot mix NaN with strings, and the explainer
+            # returns the string "nan" for empty categories.
+            if v is None:
+                return "-"
+            if isinstance(v, str):
+                return "-" if v.strip().lower() in {"", "nan", "none"} else v
+            try:
+                if pd.isna(v):
+                    return "-"
+            except (TypeError, ValueError):
+                pass
+            if isinstance(v, float):
+                return f"{v:,.4f}".rstrip("0").rstrip(".")
+            return str(v)
+
+        rows = [
+            {
+                "Feature": f["feature"],
+                "Value": _show_value(f.get("value")),
+                "Direction": "Raises risk" if f["direction"] == "increases_risk" else "Lowers risk",
+                "Share": float(f["share"]),
+                "Contribution": float(f["contribution"]),
+            }
+            for f in factors
+        ]
+        st.dataframe(
+            rows,
+            width="stretch",
+            hide_index=True,
+            column_config={
+                "Share": st.column_config.ProgressColumn(
+                    "Share", min_value=0.0, max_value=1.0, format="%.1f%%"
+                ),
+                "Contribution": st.column_config.NumberColumn(format="%.4f"),
+            },
+            alt="Contribution of each feature to this prediction",
+        )
+        st.bar_chart(
+            pd.DataFrame(
+                {"Feature": [f["feature"] for f in factors],
+                 "Contribution": [float(f["contribution"]) for f in factors]}
+            ),
+            x="Feature",
+            y="Contribution",
+            horizontal=True,
+            alt="Feature contributions to this prediction",
+        )
+        st.caption((res or {}).get("explanation_note", ""))
+
+
+# ====================== SESSION OVERVIEW ======================
 session_counts = {d: 0 for d in DECISIONS}
 for row in st.session_state.history:
     if row.get("decision") in session_counts:
         session_counts[row["decision"]] += 1
 
-if sum(session_counts.values()):
-    render_kpi_cards(session_counts, MODEL_METRICS)
+st.space("medium")
+st.subheader("Session overview", icon=":material/monitoring:", anchor=False)
 
-    left, right = st.columns([1, 2])
-    with left:
-        st.altair_chart(
-            decision_donut(session_counts),
-            width="content",
-            alt="Decision distribution for this session",
+render_kpi_row(session_counts)
+
+mix_col, activity_col = st.columns([1, 1.4], gap="large")
+with mix_col:
+    with st.container(border=True):
+        st.markdown("**Decision mix**")
+        if sum(session_counts.values()):
+            render_decision_mix(session_counts)
+        else:
+            st.caption("Charts fill in after the first prediction.")
+with activity_col:
+    with st.container(border=True):
+        st.markdown("**Activity**")
+        st.write(
+            f"**{session_counts['ALLOW']}** allowed · "
+            f"**{session_counts['REVIEW']}** for review · "
+            f"**{session_counts['BLOCK']}** blocked"
         )
-    with right:
-        if mode == "API Flask" and api_ok:
+        if mode == MODE_API and api_ok:
             server_counts = server_decision_counts(api_url)
             if server_counts is not None:
                 st.caption(
-                    "Flask `/metrics`, since the server started: "
+                    "API totals since server start: "
                     f"ALLOW {server_counts['ALLOW']} · "
                     f"REVIEW {server_counts['REVIEW']} · "
                     f"BLOCK {server_counts['BLOCK']}"
                 )
         st.caption(
-            "Counts above are from this session. Model AUC and PR-AUC come from "
-            "`models/metrics.json`."
+            "Session counts reset when this browser session ends. "
+            "Model metrics come from the held-out evaluation set."
         )
-else:
-    render_kpi_cards(session_counts, MODEL_METRICS)
-    st.caption("Run a prediction to fill the chart.")
 
 if st.session_state.history:
-    st.subheader("📜 Prediction history (this session)")
-    st.dataframe(st.session_state.history, width="stretch", hide_index=True)
-    if st.button("Clear history"):
-        st.session_state.history = []
-        st.rerun()
+    with st.container(border=True):
+        head = st.container(horizontal=True, vertical_alignment="center", gap="medium")
+        with head:
+            st.subheader("Recent predictions", anchor=False)
+        with head:
+            if st.button("Clear history", icon=":material/delete:"):
+                st.session_state.history = []
+                st.rerun()
+        st.dataframe(
+            st.session_state.history,
+            width="stretch",
+            hide_index=True,
+            column_config={
+                "amount": st.column_config.NumberColumn("amount", format="$%.2f"),
+                "fraud_probability": st.column_config.ProgressColumn(
+                    "fraud_probability", min_value=0.0, max_value=1.0, format="%.2f"
+                ),
+                "latency_ms": st.column_config.NumberColumn("latency_ms", format="%d ms"),
+            },
+            alt="Predictions made in this session",
+        )
