@@ -189,3 +189,58 @@ python scripts/make_report.py                      # rewrites artifacts/reports/
 
 Requires `data/fraudTrain.csv` and `data/fraudTest.csv` (not in the repo, from the
 Kaggle dataset `kartik2112/fraud-detection`).
+
+## Fairness
+
+Measured on `fraudTest.csv` at the block threshold 0.95 (`scripts/fairness_report.py`,
+report in `artifacts/reports/fairness.html`). TPR = share of real fraud that gets
+blocked without a human in the loop.
+
+| Group | Rows | Fraud | TPR | Block rate |
+|---|---|---|---|---|
+| M | 250,833 | 981 | 0.241 | 0.001 |
+| F | 304,886 | 1,164 | 0.117 | 0.001 |
+| under 30 | 94,017 | 317 | 0.136 | 0.001 |
+| 30-39 | 127,682 | 471 | 0.115 | 0.001 |
+| 40-49 | 129,098 | 378 | 0.077 | 0.001 |
+| 50-59 | 81,867 | 404 | 0.295 | 0.002 |
+| 60+ | 123,055 | 575 | 0.221 | 0.001 |
+
+TPR gap: 0.124 between genders, 0.218 between age bands — both above the 0.10 line.
+BLOCK runs without a human, so a lower TPR for women and for the 30-49 band means
+the model misses more of their fraud at that threshold. The mitigation is not a
+per-group threshold (that would be a different decision rule for the same
+transaction); it is to keep the block threshold high enough that BLOCK only fires
+where precision is above 90%, and to route the rest to REVIEW, where a human sees
+the transaction. This gap is why 93.6% of all fraud is caught at the review
+threshold while only ~18% is blocked outright.
+
+## Risk register
+
+| Risk | Impact | Mitigation |
+|---|---|---|
+| Data drift | PR-AUC falls silently | `scripts/drift_report.py` (PSI, alert at 0.2) + monthly view from `scripts/monthly_performance.py` |
+| A worse model gets promoted | production gets quietly worse | gate in `scripts/promote_model.py`; rollback with `scripts/rollback_model.py` |
+| Labels arrive late | recall falls before anyone notices | `POST /feedback` + `scripts/late_label_sim.py` |
+| Bias against a group | unfair BLOCKs | `scripts/fairness_report.py` on every release |
+| Open `/predict` in production | anyone can call the API | `FRAUD_ENV=production` refuses to start without `FRAUD_API_KEY` |
+| Counter split across workers | `/metrics` under-reports | one gunicorn worker with 4 threads |
+
+## Monitoring
+
+- `/metrics` (Prometheus text) is scraped by Prometheus (`monitoring/prometheus.yml`),
+  alerts in `monitoring/alerts.yml`: API down, model not loaded, high reject rate, p95 > 250 ms
+- Drift: `scripts/drift_report.py` against `models/reference_stats.json` (PSI)
+- Performance per month: `scripts/monthly_performance.py`
+- Model currently in production: `models/registry/index.json` → `current`,
+  details in `models/active_manifest.json`
+
+## Reproduce the checks
+
+```bash
+python scripts/register_model.py --version 2026-12-28   # registry entry + manifest
+python scripts/promote_model.py --version 2026-12-28    # gate, refuses a worse model
+python scripts/drift_report.py                          # PSI vs reference stats
+python scripts/monthly_performance.py                   # recall / precision per month
+python scripts/fairness_report.py                       # TPR per group
+```
